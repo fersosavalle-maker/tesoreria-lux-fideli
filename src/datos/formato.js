@@ -60,3 +60,6 @@ export function enLetras(numero) {
   if (resto) partes.push(hastaMil(resto));
   return partes.join(' ');
 }
+
+export const GRADOS = ['Candidato', 'Aprendiz', 'Compañero', 'Maestro'];
+export const MEDIOS = { billetera: 'Billetera', transferencia: 'Transferencia', efectivo: 'Efectivo', traspaso: 'Tesorero anterior' };

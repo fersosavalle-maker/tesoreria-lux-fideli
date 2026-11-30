@@ -150,6 +150,7 @@ fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
 .pedido label{font-weight:600;font-size:15px}
 .pedido p{margin:0 0 4px}
 .pedido-ld{display:grid;gap:6px;padding-bottom:10px}
+.planilla .btn{margin-top:10px}
 .btn.chico{min-height:38px;font-size:15px;justify-self:end;padding:0 14px}
 
 .velo{position:fixed;inset:0;z-index:20;background:rgb(8 14 35 / .55);display:flex;align-items:flex-end;justify-content:center}

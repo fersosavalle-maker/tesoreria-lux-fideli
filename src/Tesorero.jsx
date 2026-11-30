@@ -512,6 +512,60 @@ function DatosParaPagar() {
   );
 }
 
+// Planilla .xlsx: la librería se carga recién al tocar el botón, así la app no se hace más pesada
+async function descargarPlanilla(db) {
+  const [{ default: ExcelJS }, { armarPlanilla, nombreArchivo }] = await Promise.all([
+    import('exceljs'), import('./datos/planilla.js')]);
+  const buffer = await armarPlanilla(db, ExcelJS).xlsx.writeBuffer();
+  const archivo = new File([buffer], nombreArchivo(db),
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  // En el celular se abre el menú de compartir (guardar en Archivos, Drive, mandar por WhatsApp…)
+  if (/Android|iPhone|iPad/i.test(navigator.userAgent) && navigator.canShare?.({ files: [archivo] })) {
+    try {
+      await navigator.share({ files: [archivo], title: 'Planilla de la Tesorería' });
+      return 'lista';
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'cancelada';
+    }
+  }
+  const url = URL.createObjectURL(archivo);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = archivo.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'lista';
+}
+
+function Planilla() {
+  const db = useBase();
+  const [armando, setArmando] = useState(false);
+  const [aviso, mostrar] = useAviso();
+  const bajar = async () => {
+    setArmando(true);
+    try {
+      const r = await descargarPlanilla(db);
+      if (r === 'lista') mostrar('Planilla lista.');
+    } catch (err) {
+      mostrar(`No se pudo armar la planilla: ${err.message}`);
+    } finally { setArmando(false); }
+  };
+  return (
+    <section className="bloque planilla">
+      <h2>Planilla para rendir cuentas</h2>
+      <p className="fila-sub">Un archivo .xlsx con el resumen, el estado de cuenta de cada hermano, la cobranza del año, los
+        pagos, la cuenta con la Gran Tesorería, los gastos del taller y los valores de la cápita. Bajala una vez por mes:
+        también te sirve de respaldo.</p>
+      <button className="btn secundario" onClick={bajar} disabled={armando}>
+        {armando ? 'Armando la planilla…' : 'Descargar planilla (.xlsx)'}
+      </button>
+      <Aviso texto={aviso} />
+    </section>
+  );
+}
+
 export function Tesoro() {
   const db = useBase();
   const pos = posicion(db);
@@ -544,6 +598,7 @@ export function Tesoro() {
           <div className="total"><dt>En tu poder</dt><dd>{pesos(pos.enPoder)}</dd></div>
         </dl>
       </section>
+      <Planilla />
       <form className="mini" onSubmit={guardar}>
         <h3>Registrar</h3>
         <div className="segmento">
