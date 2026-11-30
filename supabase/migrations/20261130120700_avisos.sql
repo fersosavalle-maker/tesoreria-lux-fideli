@@ -5,6 +5,14 @@
 alter table public.ajustes
   add column avisos_mail text not null default 'usuarios' check (avisos_mail in ('no', 'usuarios', 'todos'));
 
+-- El recibo no llega por mail: queda en «Mis pagos» (y ahora llega el aviso de pago aprobado).
+-- Solo se corrige el texto si el tesorero no lo cambió.
+alter table public.ajustes
+  alter column efectivo set default 'En tenida, directamente al tesorero. Cuando lo registra, el recibo queda en «Mis pagos».';
+update public.ajustes
+  set efectivo = 'En tenida, directamente al tesorero. Cuando lo registra, el recibo queda en «Mis pagos».'
+  where efectivo = 'En tenida, directamente al tesorero. Te llega el recibo igual.';
+
 create table public.avisos (
   id              uuid primary key default gen_random_uuid(),
   persona_id      uuid not null references public.personas (id),

@@ -29,7 +29,8 @@ Deno.serve(async () => {
   }
   // Gmail por el puerto 465: las funciones de Supabase no pueden salir por el 25 ni el 587
   const transporte = nodemailer.createTransport({
-    host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: usuario, pass: clave },
+    host: Deno.env.get('SMTP_HOST') ?? 'smtp.gmail.com', port: Number(Deno.env.get('SMTP_PORT') ?? 465),
+    secure: true, auth: { user: usuario, pass: clave },
   });
   let enviados = 0;
   let errores = 0;
@@ -38,6 +39,7 @@ Deno.serve(async () => {
     if (error) return Response.json({ error: error.message, enviados, errores }, { status: 500 });
     const lote = (data ?? []) as Aviso[];
     if (lote.length === 0) break;
+    const antes = errores;
     for (const a of lote) {
       try {
         await transporte.sendMail({
@@ -56,6 +58,8 @@ Deno.serve(async () => {
         errores++;
       }
     }
+    // Si algo falló, los reintentos quedan para la próxima llamada (no se insiste en seguida)
+    if (errores > antes) break;
   }
   transporte.close();
   return Response.json({ enviados, errores });
