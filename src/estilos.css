@@ -197,3 +197,15 @@ fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
 .accesos li:last-child{border-bottom:0}
 .accesos .btn{min-width:110px}
 .rol-chip{margin-left:8px}
+.como-pagar{margin-top:28px;padding:16px;border:1px solid var(--linea);border-radius:16px;display:grid;gap:10px;font-size:15px}
+.como-pagar h2{margin:0}
+.formulario .como-pagar{margin:12px 0 4px}
+.datos-cuenta{display:grid;gap:8px;margin:0;padding:12px;background:var(--sup);border-radius:12px}
+.datos-cuenta dt{font-size:13px;color:var(--mute)}
+.datos-cuenta dd{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.copiable{font:600 16px var(--titulo);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dias{align-items:center}
+.dias label{flex:0 0 auto;font-size:15px}
+.dias input{flex:0 0 64px;text-align:center}
+.dias span{flex:0 0 auto;color:var(--mute)}
+.mini .et{font-weight:600;font-size:15px;margin:6px 0 -4px}

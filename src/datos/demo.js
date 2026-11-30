@@ -168,6 +168,10 @@ export function quitarRol(db, userId, rol) {
   for (const r of db.roles) if (r.userId === userId && r.rol === rol && (!r.hasta || r.hasta >= db.hoy)) r.hasta = '2000-01-01';
 }
 
+export function guardarAjustes(db, a) {
+  db.ajustes = { ...db.ajustes, ...a };
+}
+
 // Candidato iniciado: pasa a Aprendiz y paga cápita desde el mes siguiente
 export function iniciar(db, personaId) {
   const p = db.personas.find((x) => x.id === personaId);
@@ -229,7 +233,10 @@ export function crearDemo() {
   secuencia = 0;
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
-    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [] };
+    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [],
+    ajustes: { diaDesde: 1, diaHasta: 10, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
+      alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
+      efectivo: 'En tenida, directamente al tesorero. Te llega el recibo igual.', nota: '' } };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');

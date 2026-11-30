@@ -43,7 +43,9 @@ export async function cargar() {
     const urls = new Map((data || []).map((d) => [d.path, d.signedUrl]));
     for (const p of conArchivo) p.comprobante_url = urls.get(p.comprobante) || null;
   }
-  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura },
+  // los datos para pagar no frenan la carga si la tabla todavía no existe
+  const ajustes = await cliente.from('ajustes').select('*').then((r) => (r.error ? [] : r.data));
+  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -103,6 +105,13 @@ export const acciones = {
     const hoy = hoyArgentina();
     return unaFila(cliente.from('roles').update({ hasta: ayer }).eq('user_id', userId).eq('rol', rol)
       .or(`hasta.is.null,hasta.gte.${hoy}`).select('user_id'));
+  },
+  async guardarAjustes(a) {
+    return unaFila(cliente.from('ajustes').update({
+      dia_desde: a.diaDesde, dia_hasta: a.diaHasta, billetera: a.billetera || null, titular: a.titular || null,
+      alias: a.alias || null, cvu: a.cvu || null, efectivo: a.efectivo || null, nota: a.nota || null,
+      actualizado_en: new Date().toISOString(),
+    }).eq('id', 1).select('id'));
   },
   async generarCapitas(periodo) {
     return leer(cliente.rpc('generar_capitas', { p_periodo: `${periodo}-01` }));

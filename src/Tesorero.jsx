@@ -52,6 +52,12 @@ export function Panel({ abrirFicha }) {
       {db.sinApertura && db.rol === 'tesorero' && (
         <div className="llamado"><p>Antes de generar cápitas hay que cargar los saldos iniciales del traspaso.</p></div>
       )}
+      {db.rol === 'tesorero' && !db.ajustes?.alias && !db.ajustes?.cvu && (
+        <div className="llamado">
+          <p>Los hermanos todavía no ven a dónde transferir.</p>
+          <button className="btn secundario" onClick={() => ir('tesoro')}>Cargar los datos para pagar</button>
+        </div>
+      )}
       {faltaGenerar && db.rol === 'tesorero' && !db.sinApertura && periodo >= db.apertura.fecha.slice(0, 7) && (
         <div className="llamado">
           <p>Las cápitas de {mes} todavía no se generaron.</p>
@@ -352,6 +358,54 @@ export function Ficha({ personaId, onCerrar }) {
   );
 }
 
+function DatosParaPagar() {
+  const db = useBase();
+  const a = db.ajustes;
+  const [f, setF] = useState({ ...a });
+  const [aviso, mostrar] = useAviso();
+  const [error, setError] = useState('');
+  const campo = (k) => (ev) => setF({ ...f, [k]: ev.target.value });
+  const guardar = async (ev) => {
+    ev.preventDefault();
+    const diaDesde = Number(f.diaDesde); const diaHasta = Number(f.diaHasta);
+    if (!(diaDesde >= 1 && diaHasta <= 31 && diaHasta >= diaDesde)) return setError('Revisá los días: del 1 al 31, y el segundo no puede ser anterior al primero.');
+    const cvu = String(f.cvu || '').replace(/\s/g, '');
+    if (cvu && !/^\d{22}$/.test(cvu)) return setError('El CVU o CBU tiene 22 números.');
+    if (/\s/.test(String(f.alias || '').trim())) return setError('El alias no lleva espacios.');
+    try {
+      await hacer('guardarAjustes', { ...f, diaDesde, diaHasta, cvu, alias: String(f.alias || '').trim() });
+      setError(''); mostrar('Guardado. Los hermanos ya ven los datos nuevos.');
+    } catch (err) { setError(err.message); }
+  };
+  return (
+    <form className="mini" onSubmit={guardar}>
+      <h3>Lo que ven los hermanos para pagar</h3>
+      <div className="en-linea dias">
+        <label htmlFor="dia-desde">Pagan del día</label>
+        <input id="dia-desde" inputMode="numeric" value={f.diaDesde} onChange={campo('diaDesde')} />
+        <label htmlFor="dia-hasta">al</label>
+        <input id="dia-hasta" inputMode="numeric" value={f.diaHasta} onChange={campo('diaHasta')} />
+        <span>de cada mes</span>
+      </div>
+      <label className="et" htmlFor="aj-billetera">Billetera o banco</label>
+      <input id="aj-billetera" value={f.billetera} onChange={campo('billetera')} />
+      <label className="et" htmlFor="aj-titular">Titular de la cuenta</label>
+      <input id="aj-titular" value={f.titular} onChange={campo('titular')} />
+      <label className="et" htmlFor="aj-alias">Alias</label>
+      <input id="aj-alias" value={f.alias} onChange={campo('alias')} autoCapitalize="off" />
+      <label className="et" htmlFor="aj-cvu">CVU o CBU <span className="opcional">(22 números)</span></label>
+      <input id="aj-cvu" inputMode="numeric" value={f.cvu} onChange={campo('cvu')} />
+      <label className="et" htmlFor="aj-efectivo">Pago en efectivo: dónde y a quién</label>
+      <textarea id="aj-efectivo" rows="2" value={f.efectivo} onChange={campo('efectivo')} />
+      <label className="et" htmlFor="aj-nota">Aclaración para todos <span className="opcional">(opcional)</span></label>
+      <textarea id="aj-nota" rows="2" value={f.nota} onChange={campo('nota')} />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn" type="submit">Guardar</button>
+      <Aviso texto={aviso} />
+    </form>
+  );
+}
+
 export function Tesoro() {
   const db = useBase();
   const pos = posicion(db);
@@ -414,6 +468,7 @@ export function Tesoro() {
           ))}
         </ul>
       </section>
+      {db.rol === 'tesorero' && <DatosParaPagar />}
       <section className="bloque">
         <h2>Gastos del taller</h2>
         <ul className="lista">

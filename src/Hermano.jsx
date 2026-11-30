@@ -1,10 +1,51 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
 import { estadoCuenta, valorCapita } from './datos/demo.js';
-import { capitas, fecha, periodoLargo, pesos } from './datos/formato.js';
+import { capitas, fecha, pesos } from './datos/formato.js';
 import { Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
+
+function Copiable({ etiqueta, valor }) {
+  const [ok, setOk] = useState(false);
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(valor); setOk(true); setTimeout(() => setOk(false), 2000); } catch { setOk(false); }
+  };
+  return (
+    <div>
+      <dt>{etiqueta}</dt>
+      <dd><span className="copiable">{valor}</span>
+        <button type="button" className="enlace" onClick={copiar}>{ok ? 'Copiado' : 'Copiar'}</button></dd>
+    </div>
+  );
+}
+
+export function ComoPagar({ db, compacto = false }) {
+  const a = db.ajustes || {};
+  const vc = valorCapita(db);
+  return (
+    <section className="como-pagar">
+      <h2>Cómo pagar</h2>
+      {!compacto && <p>Las cápitas se pagan <strong>del {a.diaDesde} al {a.diaHasta} de cada mes</strong>.</p>}
+      {a.alias || a.cvu ? (
+        <dl className="datos-cuenta">
+          {a.billetera && <div><dt>Cuenta</dt><dd>{a.billetera}</dd></div>}
+          {a.titular && <div><dt>Titular</dt><dd>{a.titular}</dd></div>}
+          {a.alias && <Copiable etiqueta="Alias" valor={a.alias} />}
+          {a.cvu && <Copiable etiqueta="CVU / CBU" valor={a.cvu} />}
+        </dl>
+      ) : <p className="fila-sub">El tesorero todavía no cargó los datos para transferir.</p>}
+      <p>Después de transferir, <strong>informá el pago acá con el comprobante</strong>: hasta que lo informes, el tesorero
+        no sabe de quién es.</p>
+      {a.efectivo && <p><strong>En efectivo:</strong> {a.efectivo}</p>}
+      {!compacto && (
+        <p>Tu deuda se cuenta en cápitas, no en pesos. Si te atrasás, cada cápita se paga al valor que tenga el día en que
+          la pagues{vc ? ` (hoy, ${pesos(vc)})` : ''}.</p>
+      )}
+      {a.nota && <p>{a.nota}</p>}
+    </section>
+  );
+}
 
 export function Inicio() {
   const db = useBase();
@@ -43,11 +84,7 @@ export function Inicio() {
         <h2>Tus cápitas de {db.hoy.slice(0, 4)}</h2>
         <GrillaAnio db={db} personaId={yo.id} />
       </section>
-      <p className="nota">
-        La cápita vale <strong>{pesos(valorCapita(db))}</strong>
-        {db.valores.length ? ` desde ${periodoLargo(db.valores.at(-1)[0])}` : ''}. Una cápita atrasada se paga
-        al valor del día en que se paga.
-      </p>
+      <ComoPagar db={db} />
     </>
   );
 }
@@ -113,6 +150,7 @@ export function Pagar() {
     <form className="formulario" onSubmit={enviar} noValidate>
       <h1>Informar un pago</h1>
       <p className="sub">{e.deudaHoy > 0 ? `Debés ${capitas(e.capitasAdeudadas)}: ${pesos(e.deudaHoy)}.` : 'Estás al día: lo que pagues queda a favor.'}</p>
+      <ComoPagar db={db} compacto />
 
       <label htmlFor="monto">Monto pagado</label>
       <div className="campo-pesos">

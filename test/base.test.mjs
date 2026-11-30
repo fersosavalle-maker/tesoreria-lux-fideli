@@ -309,6 +309,16 @@ test('solo el administrador da accesos, y al quitarlos se cortan sin borrar el h
   await assert.rejects(como(db, U.tes, `delete from public.roles where user_id = $1`, [U.a]), /permission denied/);
 });
 
+test('los datos para pagar los ve cualquier hermano y solo los cambia el tesorero', async () => {
+  const db = await nuevaBase();
+  await como(db, U.tes, `update public.ajustes set alias = 'tesoreria.lux', dia_hasta = 15`);
+  const a = (await como(db, U.a, 'select alias, dia_desde, dia_hasta from public.ajustes')).rows[0];
+  assert.deepEqual([a.alias, a.dia_desde, a.dia_hasta], ['tesoreria.lux', 1, 15]);
+  const r = await como(db, U.a, `update public.ajustes set alias = 'otro'`);
+  assert.equal(r.affectedRows, 0);
+  await assert.rejects(como(db, U.tes, `update public.ajustes set dia_desde = 20, dia_hasta = 5`), /check/);
+});
+
 test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {
   const db = await nuevaBase();
   const id = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000) returning id`)).rows[0].id;

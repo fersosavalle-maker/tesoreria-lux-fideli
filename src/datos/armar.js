@@ -14,6 +14,7 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     .map((r) => r.rol);
   const yo = (f.personas || []).find((p) => p.user_id === userId);
   const apertura = (f.apertura || [])[0];
+  const aj = (f.ajustes || [])[0] || {};
   return {
     hoy,
     yo: yo?.id || null,
@@ -47,6 +48,10 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     gastos: (f.gastos || []).filter((g) => !g.anulado).map((g) => ({
       id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha,
     })),
+    ajustes: {
+      diaDesde: aj.dia_desde ?? 1, diaHasta: aj.dia_hasta ?? 10, billetera: aj.billetera || '', titular: aj.titular || '',
+      alias: aj.alias || '', cvu: aj.cvu || '', efectivo: aj.efectivo || '', nota: aj.nota || '',
+    },
     sinApertura: !apertura,
     apertura: apertura
       ? { fecha: apertura.fecha, enPoder: Number(apertura.en_poder_tesorero), saldoGT: Number(apertura.saldo_gt) }
