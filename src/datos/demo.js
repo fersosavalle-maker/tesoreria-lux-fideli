@@ -236,7 +236,7 @@ export function crearDemo() {
     valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [],
     ajustes: { diaDesde: 1, diaHasta: 10, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
-      efectivo: 'En tenida, directamente al tesorero. Te llega el recibo igual.', nota: '' } };
+      efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '' } };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');

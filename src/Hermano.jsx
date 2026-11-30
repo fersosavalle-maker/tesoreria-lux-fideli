@@ -135,8 +135,8 @@ export function Pagar() {
     return (
       <section className="hecho">
         <h1>Pago informado</h1>
-        <p>Informaste <strong>{pesos(listo.monto)}</strong> del {fecha(listo.fecha)}. El tesorero lo va a validar y
-          te llega el recibo por mail.</p>
+        <p>Informaste <strong>{pesos(listo.monto)}</strong> del {fecha(listo.fecha)}. Cuando el tesorero lo valide, el
+          recibo aparece en «Mis pagos».</p>
         <p className="sub">Hasta entonces figura como “en revisión” y no cambia tu saldo.</p>
         <div className="acciones">
           <button className="btn" onClick={() => ir('inicio')}>Volver al inicio</button>

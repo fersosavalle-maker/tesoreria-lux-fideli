@@ -260,7 +260,7 @@ export function Ficha({ personaId, onCerrar }) {
     if (!n) return setError('Indicá el monto recibido.');
     try {
       const pago = await hacer('cobrarEfectivo', personaId, n);
-      setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}; el hermano recibe el aviso.`); setMonto('');
+      setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}: el hermano lo ve en «Mis pagos».`); setMonto('');
     } catch (err) { setError(err.message); }
   };
   const [confirmar, setConfirmar] = useState(null);
