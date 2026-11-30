@@ -78,3 +78,27 @@ test('demo: avisos de muestra y aviso al aprobar', async () => {
   aprobar(db, pend.id);
   assert.equal(db.avisos.filter((a) => a.personaId === pend.personaId && a.tipo === 'pago_aprobado').length, 1);
 });
+
+test('demo: libre deuda, una pendiente a la vez, y el tesorero la atiende', async () => {
+  const { solicitarLibreDeuda, atenderSolicitud } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  assert.equal(db.solicitudes.filter((s) => s.estado === 'pendiente').length, 1);
+  const s = solicitarLibreDeuda(db, { personaId: db.yo, nota: '  Para la Gran Logia ' });
+  assert.equal(s.nota, 'Para la Gran Logia');
+  assert.throws(() => solicitarLibreDeuda(db, { personaId: db.yo }), /Ya pediste el libre deuda/);
+  atenderSolicitud(db, s.id);
+  assert.throws(() => atenderSolicitud(db, s.id), /ya estaba atendida/);
+  solicitarLibreDeuda(db, { personaId: db.yo });
+});
+
+test('armar: solicitudes y casilla de la tesorería', () => {
+  const base = armarBase({ ajustes: [{ dia_desde: 1, dia_hasta: 5, mail_tesoreria: 'luxfideli@gmail.com' }],
+    solicitudes: [{ id: 's1', persona_id: 'p1', tipo: 'libre_deuda', nota: null, creado_en: '2026-11-30T17:00:00Z',
+      estado: 'pendiente', atendida_en: null, mail_estado: 'enviado' }] }, 'u1', '2026-11-30');
+  assert.equal(base.ajustes.mailTesoreria, 'luxfideli@gmail.com');
+  assert.equal(base.ajustes.tieneSolicitudes, true);
+  assert.deepEqual(base.solicitudes[0], { id: 's1', personaId: 'p1', nota: '', creado: '2026-11-30T17:00:00Z',
+    estado: 'pendiente', atendida: null, mailEstado: 'enviado' });
+  // base todavía sin la migración: el botón no aparece
+  assert.equal(armarBase({ ajustes: [{ dia_desde: 1 }] }, 'u1').ajustes.tieneSolicitudes, false);
+});

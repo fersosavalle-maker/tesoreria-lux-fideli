@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
 import { estadoCuenta, valorCapita } from './datos/demo.js';
 import { capitas, fecha, pesos } from './datos/formato.js';
-import { Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
+import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
 
@@ -67,6 +67,74 @@ function Avisos({ db }) {
   );
 }
 
+// Pedido de libre deuda: le llega por mail a la tesorería con el estado de la cuenta en ese momento
+function LibreDeuda({ db, yo, e }) {
+  const [abierto, setAbierto] = useState(false);
+  const [nota, setNota] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState('');
+  const [aviso, setAviso] = useState('');
+  if (!db.ajustes?.tieneSolicitudes) return null;
+  const mias = (db.solicitudes || []).filter((s) => s.personaId === yo.id).sort((a, b) => b.creado.localeCompare(a.creado));
+  const pendiente = mias.find((s) => s.estado === 'pendiente');
+  const ultima = mias[0];
+  const debe = e.capitasAdeudadas > 0 || e.derechosPesos > 0;
+  const cerrar = () => { setAbierto(false); setError(''); };
+  const enviar = async () => {
+    if (enviando) return;
+    setEnviando(true);
+    setError('');
+    try {
+      await hacer('solicitarLibreDeuda', { personaId: yo.id, nota });
+      setAbierto(false);
+      setNota('');
+      setAviso('Listo: tu pedido de libre deuda le llegó a la tesorería.');
+      setTimeout(() => setAviso(''), 4000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+  return (
+    <section className="bloque libre-deuda">
+      <h2>Libre deuda</h2>
+      {pendiente ? (
+        <p>Lo pediste el {fecha(pendiente.creado)}. La tesorería ya tiene tu pedido.</p>
+      ) : (
+        <>
+          <p>Si necesitás el certificado de libre deuda, pedilo acá: le llega a la tesorería por mail.</p>
+          {ultima?.estado === 'atendida' && ultima.atendida && (
+            <p className="fila-sub">Tu último pedido se atendió el {fecha(ultima.atendida)}.</p>
+          )}
+          <button className="btn secundario" onClick={() => setAbierto(true)}>Solicitar libre deuda</button>
+        </>
+      )}
+      {abierto && (
+        <Dialogo titulo="Solicitar libre deuda" onCerrar={cerrar}>
+          <div className="pedido">
+            {debe ? (
+              <p>Hoy figurás con una deuda de <strong>{pesos(e.deudaHoy)}</strong>
+                {e.capitasAdeudadas > 0 ? ` (${capitas(e.capitasAdeudadas)})` : ''} al valor de hoy. El pedido le llega a la
+                tesorería con ese estado; si ya pagaste, informá primero el pago.</p>
+            ) : (
+              <p>Estás al día. El pedido le llega a la tesorería por mail, junto con el estado de tu cuenta.</p>
+            )}
+            <label htmlFor="ld-nota">¿Para qué lo necesitás? <span className="opcional">(opcional)</span></label>
+            <textarea id="ld-nota" rows="3" maxLength={300} value={nota} onChange={(ev) => setNota(ev.target.value)} />
+            {error && <p className="error" role="alert">{error}</p>}
+            <div className="acciones">
+              <button className="btn" onClick={enviar} disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar el pedido'}</button>
+              <button className="btn secundario" onClick={cerrar}>Cancelar</button>
+            </div>
+          </div>
+        </Dialogo>
+      )}
+      <Aviso texto={aviso} />
+    </section>
+  );
+}
+
 export function Inicio() {
   const db = useBase();
   const yo = db.personas.find((p) => p.id === db.yo);
@@ -105,6 +173,7 @@ export function Inicio() {
         <h2>Tus cápitas de {db.hoy.slice(0, 4)}</h2>
         <GrillaAnio db={db} personaId={yo.id} />
       </section>
+      <LibreDeuda db={db} yo={yo} e={e} />
       <ComoPagar db={db} />
     </>
   );

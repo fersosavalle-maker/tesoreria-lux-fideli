@@ -52,10 +52,15 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
       diaDesde: aj.dia_desde ?? 1, diaHasta: aj.dia_hasta ?? 10, billetera: aj.billetera || '', titular: aj.titular || '',
       alias: aj.alias || '', cvu: aj.cvu || '', efectivo: aj.efectivo || '', nota: aj.nota || '',
       avisosMail: aj.avisos_mail || 'usuarios', tieneAvisos: 'avisos_mail' in aj,
+      mailTesoreria: aj.mail_tesoreria || '', tieneSolicitudes: 'mail_tesoreria' in aj,
     },
     avisos: (f.avisos || []).map((a) => ({
       id: a.id, personaId: a.persona_id, tipo: a.tipo, titulo: a.titulo, texto: a.texto, creado: a.creado_en,
       mailEstado: a.mail_estado, mailError: a.mail_error || '',
+    })),
+    solicitudes: (f.solicitudes || []).map((s) => ({
+      id: s.id, personaId: s.persona_id, nota: s.nota || '', creado: s.creado_en, estado: s.estado,
+      atendida: s.atendida_en || null, mailEstado: s.mail_estado,
     })),
     sinApertura: !apertura,
     apertura: apertura

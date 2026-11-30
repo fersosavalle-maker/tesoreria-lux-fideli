@@ -180,6 +180,25 @@ function avisar(db, personaId, tipo, titulo, texto) {
   db.avisos.push({ id: nuevoId('av'), personaId, tipo, titulo, texto, creado: `${db.hoy}T12:00:00Z`, mailEstado: 'enviado' });
 }
 
+// Libre deuda: el hermano lo pide (una solicitud pendiente a la vez) y a la tesorería le llega un mail
+export function solicitarLibreDeuda(db, { personaId, nota = '' }) {
+  if (db.solicitudes.some((s) => s.personaId === personaId && s.estado === 'pendiente')) {
+    throw new Error('Ya pediste el libre deuda y la tesorería todavía no lo resolvió. No hace falta pedirlo de nuevo.');
+  }
+  const s = { id: nuevoId('sl'), personaId, nota: nota.trim(), creado: `${db.hoy}T15:00:00Z`, estado: 'pendiente',
+    atendida: null, mailEstado: 'enviado' };
+  db.solicitudes.push(s);
+  return s;
+}
+
+export function atenderSolicitud(db, id) {
+  const s = db.solicitudes.find((x) => x.id === id);
+  if (!s || s.estado !== 'pendiente') throw new Error('Esa solicitud ya estaba atendida');
+  s.estado = 'atendida';
+  s.atendida = `${db.hoy}T15:00:00Z`;
+  return s;
+}
+
 export function guardarValor(db, { periodo, monto }) {
   db.valores = [...db.valores.filter(([d]) => d !== periodo), [periodo, Math.round(monto)]].sort((a, b) => a[0].localeCompare(b[0]));
   const [a, m] = periodo.split('-');
@@ -256,11 +275,11 @@ export function crearDemo() {
   secuencia = 0;
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
-    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [],
+    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [], solicitudes: [],
     ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
       efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',
-      avisosMail: 'usuarios', tieneAvisos: true } };
+      avisosMail: 'usuarios', tieneAvisos: true, mailTesoreria: 'tesoreria@ejemplo.com', tieneSolicitudes: true } };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');
@@ -315,6 +334,12 @@ export function crearDemo() {
     texto: 'Tenés 1 cápita pendiente: $45.000 al valor de hoy. Si ya pagaste, informá el pago en la app con el comprobante.',
     creado: '2026-11-06T12:00:00Z', mailEstado: 'enviado' });
   registrarGasto(db, { concepto: 'Flores para la tenida de aniversario', monto: 12000, fecha: '2026-06-22' });
+  // una solicitud de libre deuda de ejemplo, de un hermano al día
+  const alDia = db.personas.find((p) => p.id !== db.yo && p.estado === 'activo' && estadoCuenta(db, p.id).deudaHoy === 0);
+  if (alDia) {
+    db.solicitudes.push({ id: nuevoId('sl'), personaId: alDia.id, nota: 'Para presentar en la Gran Logia',
+      creado: '2026-11-28T14:10:00Z', estado: 'pendiente', atendida: null, mailEstado: 'enviado' });
+  }
   registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
   registrarGasto(db, { concepto: 'Artículos de librería', monto: 8500, fecha: '2026-11-26' });
   return db;

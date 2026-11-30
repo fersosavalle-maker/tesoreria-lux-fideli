@@ -45,6 +45,15 @@ export function Panel({ abrirFicha }) {
     .filter((x) => x.e.capitasAdeudadas >= 2)
     .sort((a, b) => b.e.capitasAdeudadas - a.e.capitasAdeudadas);
   const pendientes = db.pagos.filter((p) => p.estado === 'pendiente').length;
+  const pedidos = (db.solicitudes || []).filter((s) => s.estado === 'pendiente').sort((a, b) => a.creado.localeCompare(b.creado));
+  const [atendiendo, setAtendiendo] = useState(null);
+  const atender = async (s) => {
+    setAtendiendo(s.id);
+    try {
+      await hacer('atenderSolicitud', s.id);
+      mostrar('Marcado como atendido.');
+    } catch (err) { mostrar(err.message); } finally { setAtendiendo(null); }
+  };
   return (
     <>
       <h1>{mes.charAt(0).toUpperCase() + mes.slice(1)} de {db.hoy.slice(0, 4)}</h1>
@@ -69,6 +78,37 @@ export function Panel({ abrirFicha }) {
           <p>Las cápitas de {mes} todavía no se generaron.</p>
           <button className="btn" onClick={generar} disabled={generando}>{generando ? 'Generando…' : `Generar cápitas de ${mes}`}</button>
         </div>
+      )}
+      {pedidos.length > 0 && (
+        <section className="bloque">
+          <h2>{pedidos.length === 1 ? 'Un pedido' : `${pedidos.length} pedidos`} de libre deuda</h2>
+          <ul className="lista">
+            {pedidos.map((s) => {
+              const p = db.personas.find((x) => x.id === s.personaId);
+              const e = estadoCuenta(db, s.personaId);
+              const debe = e.capitasAdeudadas > 0 || e.derechosPesos > 0;
+              return (
+                <li key={s.id} className="pedido-ld">
+                  <button className="fila" onClick={() => abrirFicha(s.personaId)}>
+                    <div>
+                      <p className="fila-titulo">{p ? nombreCorto(p) : 'Hermano'}</p>
+                      <p className="fila-sub">Lo pidió el {fecha(s.creado)}{s.nota ? ` · ${s.nota}` : ''}</p>
+                    </div>
+                    <div className="fila-der">
+                      <p className={`monto ${debe ? 'debe' : ''}`}>{debe ? pesos(e.deudaHoy) : 'Al día'}</p>
+                      {debe && e.capitasAdeudadas > 0 && <p className="fila-sub">{capitas(e.capitasAdeudadas)}</p>}
+                    </div>
+                  </button>
+                  {db.rol === 'tesorero' && (
+                    <button className="btn secundario chico" onClick={() => atender(s)} disabled={atendiendo === s.id}>
+                      {atendiendo === s.id ? 'Guardando…' : 'Ya lo atendí'}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
       <div className="cifras">
         <div><p className="cifra-et">En tu poder</p><p className="cifra-val">{pesos(pos.enPoder)}</p></div>
@@ -419,6 +459,8 @@ function DatosParaPagar() {
     const cvu = String(f.cvu || '').replace(/\s/g, '');
     if (cvu && !/^\d{22}$/.test(cvu)) return setError('El CVU o CBU tiene 22 números.');
     if (/\s/.test(String(f.alias || '').trim())) return setError('El alias no lleva espacios.');
+    const mailT = String(f.mailTesoreria || '').trim();
+    if (mailT && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailT)) return setError('El mail de la tesorería no parece válido.');
     try {
       await hacer('guardarAjustes', { ...f, diaDesde, diaHasta, cvu, alias: String(f.alias || '').trim() });
       setError(''); mostrar('Guardado. Los hermanos ya ven los datos nuevos.');
@@ -454,6 +496,13 @@ function DatosParaPagar() {
             <option value="usuarios">Solo a quienes ya usan la app</option>
             <option value="todos">A todos los del padrón</option>
           </select>
+        </>
+      )}
+      {a.tieneSolicitudes && (
+        <>
+          <label className="et" htmlFor="aj-mail-t">Mail de la tesorería <span className="opcional">(recibe los pedidos de libre deuda)</span></label>
+          <input id="aj-mail-t" type="email" inputMode="email" autoCapitalize="off" value={f.mailTesoreria}
+            onChange={campo('mailTesoreria')} />
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}

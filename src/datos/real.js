@@ -18,6 +18,7 @@ export function traducir(error) {
     return 'Todavía no se pueden mandar mails a esa dirección: falta configurar el correo de la app.';
   if (/expired|invalid.*(token|otp)|token.*invalid/i.test(m)) return 'El código no es válido o ya venció. Pedí uno nuevo.';
   if (/rate limit|too many|security purposes/i.test(m)) return 'Se pidieron demasiados links. Esperá unos minutos y probá de nuevo.';
+  if (/mail_tesoreria_check/i.test(m)) return 'El mail de la tesorería no parece válido.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'No hay conexión con la base. Revisá internet y probá de nuevo.';
   return m;
 }
@@ -48,7 +49,11 @@ export async function cargar() {
   const desde = new Date(Date.now() - 60 * 864e5).toISOString();
   const avisos = await cliente.from('avisos').select('*').gte('creado_en', desde).order('creado_en', { ascending: false })
     .limit(500).then((r) => (r.error ? [] : r.data));
-  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes, avisos },
+  const solicitudes = await cliente.from('solicitudes')
+    .select('id, persona_id, tipo, nota, creado_en, estado, atendida_en, mail_estado')
+    .order('creado_en', { ascending: false }).limit(300).then((r) => (r.error ? [] : r.data));
+  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes,
+    avisos, solicitudes },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -114,7 +119,14 @@ export const acciones = {
       dia_desde: a.diaDesde, dia_hasta: a.diaHasta, billetera: a.billetera || null, titular: a.titular || null,
       alias: a.alias || null, cvu: a.cvu || null, efectivo: a.efectivo || null, nota: a.nota || null,
       actualizado_en: new Date().toISOString(), ...(a.tieneAvisos ? { avisos_mail: a.avisosMail } : {}),
+      ...(a.tieneSolicitudes ? { mail_tesoreria: a.mailTesoreria?.trim().toLowerCase() || null } : {}),
     }).eq('id', 1).select('id'));
+  },
+  async solicitarLibreDeuda({ personaId, nota }) {
+    return unaFila(cliente.from('solicitudes').insert({ persona_id: personaId, nota: nota?.trim() || null }).select('id'));
+  },
+  async atenderSolicitud(id) {
+    return unaFila(cliente.from('solicitudes').update({ estado: 'atendida' }).eq('id', id).select('id'));
   },
   async guardarValor({ periodo, monto }) {
     return unaFila(cliente.from('valores_capita').upsert({ vigente_desde: `${periodo}-01`, monto }, { onConflict: 'vigente_desde' })

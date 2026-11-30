@@ -384,3 +384,59 @@ test('los movimientos de tesorería no se editan: se anulan con motivo', async (
   await como(db, U.tes, `update public.gastos set rendido = true where id = $1`, [id]);
   await como(db, U.tes, `update public.gastos set anulado = true, motivo_anulacion = 'Cargado dos veces' where id = $1`, [id]);
 });
+
+test('libre deuda: cada hermano pide y ve las suyas, una pendiente a la vez, la atiende el tesorero', async () => {
+  const db = await nuevaBase();
+  const r = await como(db, U.b, `insert into public.solicitudes (persona_id, nota) values ($1, $2) returning titulo, texto, estado`,
+    [P.b, '  Para afiliarme a otra logia ']);
+  assert.equal(r.rows[0].titulo, 'Libre deuda: HERMANO, B');
+  assert.match(r.rows[0].texto,
+    /^El Q:\. H:\. B HERMANO \(legajo 4\) pidió el libre deuda desde la app el \d\d\/\d\d\/\d{4} a las \d\d:\d\d\. Para qué lo necesita: «Para afiliarme a otra logia»\. Estado de su cuenta en ese momento: debe 2 cápitas, \$90\.000 al valor de hoy\.$/);
+  // otro hermano no la ve ni puede pedir a nombre de otro
+  assert.equal((await como(db, U.a, `select * from public.solicitudes`)).rows.length, 0);
+  await assert.rejects(como(db, U.a, `insert into public.solicitudes (persona_id) values ($1)`, [P.b]), /Solo podés pedir tu propio/);
+  // no se repite mientras está pendiente
+  await assert.rejects(como(db, U.b, `insert into public.solicitudes (persona_id) values ($1)`, [P.b]), /Ya pediste el libre deuda/);
+  // el hermano no elige el estado ni puede atenderla
+  await assert.rejects(como(db, U.a, `insert into public.solicitudes (persona_id, estado) values ($1, 'atendida')`, [P.a]), /permission denied/);
+  assert.equal((await como(db, U.b, `update public.solicitudes set estado = 'atendida' returning id`)).rows.length, 0);
+  // el tesorero solo cambia el estado, y no hay vuelta atrás ni borrado
+  await assert.rejects(como(db, U.tes, `update public.solicitudes set texto = 'otro'`), /permission denied/);
+  const t = await como(db, U.tes, `update public.solicitudes set estado = 'atendida' returning atendida_por, atendida_en`);
+  assert.equal(t.rows[0].atendida_por, U.tes);
+  assert.ok(t.rows[0].atendida_en);
+  await assert.rejects(como(db, U.tes, `update public.solicitudes set estado = 'pendiente'`), /no vuelve atrás/);
+  await assert.rejects(como(db, U.tes, `delete from public.solicitudes`), /permission denied/);
+  // atendida la anterior, puede volver a pedir; el revisor ve todas
+  const a = await como(db, U.a, `insert into public.solicitudes (persona_id) values ($1) returning texto`, [P.a]);
+  assert.match(a.rows[0].texto, /\(legajo 3\) pidió el libre deuda .*\d\d:\d\d\. Estado de su cuenta en ese momento: debe 1 cápita, \$45\.000 al valor de hoy\.$/);
+  await como(db, U.b, `insert into public.solicitudes (persona_id) values ($1)`, [P.b]);
+  assert.equal((await como(db, U.rev, `select * from public.solicitudes`)).rows.length, 3);
+  assert.equal((await como(db, U.b, `select * from public.solicitudes`)).rows.length, 2);
+});
+
+test('libre deuda: el mail va a la casilla de la tesorería, sin importar el modo de los avisos', async () => {
+  const db = await nuevaBase();
+  await assert.rejects(db.query(`update public.ajustes set mail_tesoreria = 'no es un mail'`), /check/);
+  await assert.rejects(como(db, U.a, `update public.ajustes set mail_tesoreria = 'yo@ejemplo.com' returning id`)
+    .then((r) => { if (!r.rows.length) throw new Error('row-level security'); }), /row-level security|permission denied/);
+  // sin casilla cargada: queda registrada como sin mail
+  await como(db, U.a, `insert into public.solicitudes (persona_id) values ($1)`, [P.a]);
+  assert.equal((await db.query(`select * from public.avisos_tomar_lote(20)`)).rows.length, 0);
+  assert.equal((await db.query(`select mail_estado from public.solicitudes`)).rows[0].mail_estado, 'sin_mail');
+  // con casilla, sale aunque los avisos a hermanos estén apagados
+  await db.query(`update public.ajustes set mail_tesoreria = 'luxfideli@gmail.com', avisos_mail = 'no'`);
+  await como(db, U.b, `insert into public.solicitudes (persona_id) values ($1)`, [P.b]);
+  const lote = (await db.query(`select * from public.avisos_tomar_lote(20)`)).rows;
+  assert.equal(lote.length, 1);
+  assert.equal(lote[0].r_email, 'luxfideli@gmail.com');
+  assert.equal(lote[0].r_nombres, 'Tesorero');
+  assert.equal(lote[0].r_titulo, 'Libre deuda: HERMANO, B');
+  await db.query(`select public.avisos_marcar($1, false, 'Gmail no respondió')`, [lote[0].r_id]);
+  let s = (await db.query(`select mail_estado, mail_intentos, mail_error from public.solicitudes where id = $1`, [lote[0].r_id])).rows[0];
+  assert.deepEqual(s, { mail_estado: 'pendiente', mail_intentos: 1, mail_error: 'Gmail no respondió' });
+  const otra = (await db.query(`select * from public.avisos_tomar_lote(20)`)).rows;
+  await db.query(`select public.avisos_marcar($1, true)`, [otra[0].r_id]);
+  s = (await db.query(`select mail_estado, mail_intentos, mail_error from public.solicitudes where id = $1`, [lote[0].r_id])).rows[0];
+  assert.deepEqual(s, { mail_estado: 'enviado', mail_intentos: 2, mail_error: null });
+});
