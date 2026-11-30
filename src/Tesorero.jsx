@@ -41,7 +41,10 @@ export function Panel({ abrirFicha }) {
     <>
       <h1>{mes.charAt(0).toUpperCase() + mes.slice(1)} de {db.hoy.slice(0, 4)}</h1>
       <p className="sub">Tesorería · al {fecha(db.hoy)}</p>
-      {faltaGenerar && db.rol === 'tesorero' && (
+      {db.sinApertura && db.rol === 'tesorero' && (
+        <div className="llamado"><p>Antes de generar cápitas hay que cargar los saldos iniciales del traspaso.</p></div>
+      )}
+      {faltaGenerar && db.rol === 'tesorero' && !db.sinApertura && periodo >= db.apertura.fecha.slice(0, 7) && (
         <div className="llamado">
           <p>Las cápitas de {mes} todavía no se generaron.</p>
           <button className="btn" onClick={generar} disabled={generando}>{generando ? 'Generando…' : `Generar cápitas de ${mes}`}</button>

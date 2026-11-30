@@ -40,6 +40,7 @@ test('arma la base desde las filas de Supabase', () => {
 test('sin roles es hermano; sin apertura no se rompe', () => {
   const db = armarBase({ ...filas, roles: [], apertura: [] }, U, '2026-12-05');
   assert.equal(db.rol, 'hermano');
+  assert.equal(db.sinApertura, true); // el panel no ofrece generar cápitas sin saldos iniciales
   assert.equal(posicion(db).saldoGT, 45000);
 });
 

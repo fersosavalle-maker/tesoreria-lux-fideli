@@ -44,6 +44,7 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     gastos: (f.gastos || []).filter((g) => !g.anulado).map((g) => ({
       id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha,
     })),
+    sinApertura: !apertura,
     apertura: apertura
       ? { fecha: apertura.fecha, enPoder: Number(apertura.en_poder_tesorero), saldoGT: Number(apertura.saldo_gt) }
       : { fecha: '2000-01-01', enPoder: 0, saldoGT: 0 },
