@@ -241,6 +241,47 @@ test('un pago adelantado queda a favor y se aplica cuando se genera el mes', asy
   assert.equal(Number(e.saldo_a_favor), 0);
 });
 
+test('el tesorero da de alta hermanos y candidatos; un hermano no', async () => {
+  const db = await nuevaBase();
+  const id = (await como(db, U.tes,
+    `insert into public.personas (apellido, nombres, grado, estado) values ('NUEVO', 'Candidato', 0, 'candidato') returning id`)).rows[0].id;
+  await como(db, U.tes, `update public.personas set estado = 'activo', grado = 1, legajo = 999999 where id = $1`, [id]);
+  await assert.rejects(
+    como(db, U.a, `insert into public.personas (apellido, nombres) values ('INTRUSO', 'X')`),
+    /row-level security/);
+});
+
+test('la baja exige motivo, corta las cápitas y el acceso, y no borra nada', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.b, P.b, 45000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  await assert.rejects(
+    como(db, U.tes, `update public.personas set estado = 'baja' where id = $1`, [P.b]), /motivo/);
+  await como(db, U.tes, `update public.personas set estado = 'baja', motivo_estado = 'Renuncia' where id = $1`, [P.b]);
+  // no genera cápitas
+  assert.equal((await como(db, U.tes, `select public.generar_capitas('2026-12-01') as n`)).rows[0].n, 3);
+  // pierde el acceso a todo lo suyo
+  for (const t of ['personas', 'cargos', 'pagos', 'recibos', 'estado_cuenta']) {
+    assert.equal((await como(db, U.b, `select * from public.${t}`)).rows.length, 0, t);
+  }
+  await assert.rejects(informar(db, U.b, P.b, 45000), /row-level security/);
+  // pero su historial queda para tesorero y revisor
+  assert.equal((await como(db, U.rev, `select * from public.pagos where persona_id = $1`, [P.b])).rows.length, 1);
+  const f = (await como(db, U.tes, `select estado_desde, motivo_estado from public.personas where id = $1`, [P.b])).rows[0];
+  assert.equal(f.motivo_estado, 'Renuncia');
+  assert.ok(f.estado_desde);
+  await assert.rejects(como(db, U.tes, `delete from public.personas where id = $1`, [P.b]), /permission denied/);
+});
+
+test('el suspendido no genera cápitas pero sigue viendo su cuenta', async () => {
+  const db = await nuevaBase();
+  await como(db, U.tes, `update public.personas set estado = 'suspendido', motivo_estado = 'Inasistencia' where id = $1`, [P.a]);
+  assert.equal((await como(db, U.tes, `select public.generar_capitas('2026-12-01') as n`)).rows[0].n, 3);
+  assert.equal((await como(db, U.a, 'select * from public.personas')).rows.length, 1);
+  assert.equal(Number((await estado(db, U.a, P.a)).capitas_adeudadas), 1); // la deuda anterior sigue
+  await informar(db, U.a, P.a, 45000); // y puede pagarla
+});
+
 test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {
   const db = await nuevaBase();
   const id = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000) returning id`)).rows[0].id;
