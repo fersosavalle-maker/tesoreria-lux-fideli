@@ -1,0 +1,251 @@
+// Pruebas de las reglas de acceso y de cobro, contra un Postgres local (PGlite).
+// Correr con: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+
+const U = {
+  tes: '00000000-0000-0000-0000-0000000000a1',
+  rev: '00000000-0000-0000-0000-0000000000a2',
+  a: '00000000-0000-0000-0000-0000000000a3',
+  b: '00000000-0000-0000-0000-0000000000a4',
+};
+const P = {
+  tes: '10000000-0000-0000-0000-0000000000b1',
+  rev: '10000000-0000-0000-0000-0000000000b2',
+  a: '10000000-0000-0000-0000-0000000000b3',
+  b: '10000000-0000-0000-0000-0000000000b4',
+  cand: '10000000-0000-0000-0000-0000000000b5',
+  exento: '10000000-0000-0000-0000-0000000000b6',
+};
+
+const SEED = `
+insert into public.personas (id, legajo, apellido, nombres, grado, email, estado, condicion) values
+  ('${P.tes}', 1, 'TESORERO', 'Ejemplo', 3, 'tesorero@ejemplo.com', 'activo', 'plena'),
+  ('${P.rev}', 2, 'REVISOR', 'Ejemplo', 3, 'revisor@ejemplo.com', 'activo', 'plena'),
+  ('${P.a}', 3, 'HERMANO', 'A', 1, 'a@ejemplo.com', 'activo', 'plena'),
+  ('${P.b}', 4, 'HERMANO', 'B', 2, 'B@Ejemplo.com', 'activo', 'plena'),
+  ('${P.cand}', null, 'CANDIDATO', 'C', 0, null, 'candidato', 'plena'),
+  ('${P.exento}', 5, 'HONOR', 'D', 3, null, 'activo', 'exenta');
+-- al crearse cada usuario, el alta lo vincula con su ficha por el mail
+insert into auth.users (id, email) values
+  ('${U.tes}', 'tesorero@ejemplo.com'), ('${U.rev}', 'revisor@ejemplo.com'),
+  ('${U.a}', 'a@ejemplo.com'), ('${U.b}', 'b@ejemplo.com');
+insert into public.roles (user_id, rol, desde) values
+  ('${U.tes}', 'tesorero', '2026-01-01'), ('${U.rev}', 'revisor', '2026-01-01');
+insert into public.valores_capita (vigente_desde, monto) values ('2026-08-01', 40000), ('2026-11-01', 45000);
+insert into public.cargos (persona_id, periodo, concepto, capitas) values
+  ('${P.a}', '2026-11-01', 'capita', 1),
+  ('${P.b}', '2026-10-01', 'capita', 1),
+  ('${P.b}', '2026-11-01', 'capita', 1),
+  ('${P.tes}', '2026-11-01', 'capita', 1);
+insert into public.cargos (persona_id, concepto, capitas, valor_congelado, detalle) values
+  ('${P.cand}', 'iniciacion', 10, 40000, 'Iniciación: 10 cápitas congeladas a $40.000');
+insert into public.apertura (fecha, en_poder_tesorero, saldo_gt) values ('2026-11-30', 165800, 1081692);
+`;
+
+async function nuevaBase() {
+  const db = new PGlite();
+  await db.exec(readFileSync('test/auth_stub.sql', 'utf8'));
+  const migraciones = readdirSync('supabase/migrations')
+    .filter((f) => f.endsWith('.sql') && !f.includes('storage'))
+    .sort();
+  for (const f of migraciones) await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
+  await db.exec(SEED);
+  return db;
+}
+
+// Ejecuta una consulta como un usuario logueado
+async function como(db, uid, sql, params = []) {
+  await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${uid}', false);`);
+  try {
+    return await db.query(sql, params);
+  } finally {
+    await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false);`);
+  }
+}
+
+const informar = (db, uid, persona, monto, fecha = '2026-11-30') =>
+  como(db, uid,
+    `insert into public.pagos (persona_id, fecha, monto, medio) values ($1, $2, $3, 'billetera') returning id`,
+    [persona, fecha, monto]).then((r) => r.rows[0].id);
+
+const resolver = (db, uid, pago, estado, motivo = null) =>
+  como(db, uid, `update public.pagos set estado = $2, motivo = $3 where id = $1`, [pago, estado, motivo]);
+
+const estado = (db, uid, persona) =>
+  como(db, uid, `select * from public.estado_cuenta where persona_id = $1`, [persona]).then((r) => r.rows[0]);
+
+test('solo entra quien está en el padrón, y queda vinculado a su ficha', async () => {
+  const db = await nuevaBase();
+  await assert.rejects(
+    db.query(`insert into auth.users (id, email) values (gen_random_uuid(), 'curioso@ejemplo.com')`),
+    /no está en el padrón/);
+  const b = await db.query('select user_id from public.personas where id = $1', [P.b]);
+  assert.equal(b.rows[0].user_id, U.b); // el mail se compara sin importar mayúsculas
+});
+
+test('un hermano ve solo sus propios datos', async () => {
+  const db = await nuevaBase();
+  assert.equal((await como(db, U.a, 'select * from public.personas')).rows.length, 1);
+  const cargos = (await como(db, U.a, 'select persona_id from public.cargos')).rows;
+  assert.equal(cargos.length, 1);
+  assert.equal(cargos[0].persona_id, P.a);
+  assert.equal((await como(db, U.a, 'select * from public.estado_cuenta')).rows.length, 1);
+  // los pagos, recibos e imputaciones de otro hermano tampoco
+  const deB = await informar(db, U.b, P.b, 90000);
+  await resolver(db, U.tes, deB, 'aprobado');
+  for (const t of ['pagos', 'recibos', 'imputaciones']) {
+    assert.equal((await como(db, U.a, `select * from public.${t}`)).rows.length, 0, t);
+  }
+  assert.equal((await como(db, U.b, 'select * from public.pagos')).rows.length, 1);
+});
+
+test('un hermano no ve la tesorería, los préstamos ni la auditoría', async () => {
+  const db = await nuevaBase();
+  await como(db, U.tes, `insert into public.movimientos_gt (fecha, tipo, concepto, monto) values ('2026-12-01', 'deposito', 'Depósito', 100000)`);
+  await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-01', 'Flores', 5000)`);
+  await como(db, U.tes, `insert into public.prestamos (beneficiario_persona_id, tipo, monto, fecha) values ('${P.b}', 'ayuda', 50000, '2026-12-01')`);
+  for (const t of ['movimientos_gt', 'gastos', 'prestamos', 'auditoria', 'apertura', 'posicion_tesoreria']) {
+    assert.equal((await como(db, U.a, `select * from public.${t}`)).rows.length, 0, t);
+  }
+  // el beneficiario de una ayuda tampoco la ve
+  assert.equal((await como(db, U.b, 'select * from public.prestamos')).rows.length, 0);
+  assert.equal((await como(db, U.rev, 'select * from public.prestamos')).rows.length, 1);
+});
+
+test('un hermano informa su pago, pero no el de otro ni uno ya aprobado', async () => {
+  const db = await nuevaBase();
+  await informar(db, U.a, P.a, 45000);
+  await assert.rejects(informar(db, U.a, P.b, 45000), /row-level security/);
+  await assert.rejects(
+    como(db, U.a, `insert into public.pagos (persona_id, fecha, monto, medio, estado) values ($1, '2026-11-30', 45000, 'efectivo', 'aprobado')`, [P.a]),
+    /tesorero/);
+});
+
+test('un hermano no puede aprobar su propio pago', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  const r = await resolver(db, U.a, pago, 'aprobado');
+  assert.equal(r.affectedRows, 0);
+  const p = await como(db, U.tes, 'select estado from public.pagos where id = $1', [pago]);
+  assert.equal(p.rows[0].estado, 'pendiente');
+});
+
+test('al aprobar se emite el recibo y se cancela la cápita', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  assert.equal(Number((await estado(db, U.a, P.a)).capitas_adeudadas), 1);
+  await resolver(db, U.tes, pago, 'aprobado');
+  assert.equal((await como(db, U.a, 'select * from public.recibos')).rows.length, 1);
+  const e = await estado(db, U.a, P.a);
+  assert.equal(Number(e.capitas_adeudadas), 0);
+  assert.equal(Number(e.saldo_a_favor), 0);
+});
+
+test('la cápita atrasada se cobra al valor vigente al momento de pagar', async () => {
+  const db = await nuevaBase();
+  // debe octubre (cuando valía $40.000) y noviembre; paga en noviembre a $45.000 cada una
+  const pago = await informar(db, U.b, P.b, 90000, '2026-11-29');
+  await resolver(db, U.tes, pago, 'aprobado');
+  const e = await estado(db, U.b, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 0);
+  assert.equal(Number(e.saldo_a_favor), 0);
+  const valores = (await como(db, U.tes, 'select distinct valor_capita from public.imputaciones')).rows;
+  assert.deepEqual(valores.map((v) => Number(v.valor_capita)), [45000]);
+});
+
+test('la iniciación queda congelada al valor con que se empezó a pagar', async () => {
+  const db = await nuevaBase();
+  await como(db, U.tes,
+    `insert into public.pagos (persona_id, fecha, monto, medio, estado) values ($1, '2026-10-19', 200000, 'efectivo', 'aprobado')`,
+    [P.cand]);
+  const e = await estado(db, U.tes, P.cand);
+  // quedan 5 cápitas a $40.000, aunque hoy la cápita valga $45.000
+  assert.equal(Number(e.derechos_congelados_pesos), 200000);
+});
+
+test('nadie aprueba sus propios pagos; los del tesorero los aprueba el revisor', async () => {
+  const db = await nuevaBase();
+  const propio = await informar(db, U.tes, P.tes, 45000);
+  await assert.rejects(resolver(db, U.tes, propio, 'aprobado'), /propios/);
+  await resolver(db, U.rev, propio, 'aprobado');
+  assert.equal(Number((await estado(db, U.tes, P.tes)).capitas_adeudadas), 0);
+  // el revisor no resuelve pagos de otros hermanos
+  const deA = await informar(db, U.a, P.a, 45000);
+  await assert.rejects(resolver(db, U.rev, deA, 'aprobado'), /Sin permiso/);
+});
+
+test('rechazar o anular exige un motivo', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  await assert.rejects(resolver(db, U.tes, pago, 'rechazado'), /motivo/);
+  await resolver(db, U.tes, pago, 'rechazado', 'El comprobante no se lee');
+});
+
+test('nada se borra y un pago no se edita', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  await assert.rejects(como(db, U.tes, 'delete from public.pagos where id = $1', [pago]), /permission denied/);
+  await assert.rejects(como(db, U.tes, 'delete from public.auditoria'), /permission denied/);
+  await assert.rejects(como(db, U.tes, 'update public.pagos set monto = 1 where id = $1', [pago]), /no se edita/);
+});
+
+test('anular un pago aprobado devuelve la deuda', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  await resolver(db, U.tes, pago, 'anulado', 'Transferencia rebotada');
+  assert.equal(Number((await estado(db, U.a, P.a)).capitas_adeudadas), 1);
+});
+
+test('la auditoría registra cada paso y solo la ven tesorero y revisor', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  const filas = (await como(db, U.rev, `select accion, usuario from public.auditoria where tabla = 'pagos' and registro = $1 order by id`, [pago])).rows;
+  assert.deepEqual(filas.map((f) => f.accion), ['INSERT', 'UPDATE']);
+  assert.equal(filas[1].usuario, U.tes);
+  assert.equal((await como(db, U.a, 'select * from public.auditoria')).rows.length, 0);
+});
+
+test('la app sabe cuánto tiene el tesorero en su poder', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 45000, '2026-12-01');
+  await resolver(db, U.tes, pago, 'aprobado');
+  await como(db, U.tes, `insert into public.movimientos_gt (fecha, tipo, concepto, monto) values ('2026-12-02', 'deposito', 'Depósito', 100000)`);
+  await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000)`);
+  const p = (await como(db, U.tes, 'select * from public.posicion_tesoreria')).rows[0];
+  assert.equal(Number(p.en_poder_tesorero), 165800 + 45000 - 100000 - 5000);
+  assert.equal(Number(p.saldo_gt), 1081692 + 100000);
+});
+
+test('generar las cápitas del mes: solo activos que pagan, una vez, y solo el tesorero', async () => {
+  const db = await nuevaBase();
+  const n = (await como(db, U.tes, `select public.generar_capitas('2026-12-01') as n`)).rows[0].n;
+  assert.equal(n, 4); // tesorero, revisor, A y B; ni el candidato ni el exento
+  assert.equal((await como(db, U.tes, `select public.generar_capitas('2026-12-01') as n`)).rows[0].n, 0);
+  await assert.rejects(como(db, U.a, `select public.generar_capitas('2026-12-01')`), /tesorero/);
+});
+
+test('un pago adelantado queda a favor y se aplica cuando se genera el mes', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.a, P.a, 90000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  assert.equal(Number((await estado(db, U.a, P.a)).saldo_a_favor), 45000);
+  await como(db, U.tes, `select public.generar_capitas('2026-12-01')`);
+  await como(db, U.tes, `select public.imputar_saldo($1)`, [P.a]);
+  const e = await estado(db, U.a, P.a);
+  assert.equal(Number(e.capitas_adeudadas), 0);
+  assert.equal(Number(e.saldo_a_favor), 0);
+});
+
+test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {
+  const db = await nuevaBase();
+  const id = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000) returning id`)).rows[0].id;
+  await assert.rejects(como(db, U.tes, `update public.gastos set monto = 1 where id = $1`, [id]), /no se edita/);
+  await assert.rejects(como(db, U.tes, `update public.gastos set anulado = true where id = $1`, [id]), /motivo/);
+  await como(db, U.tes, `update public.gastos set rendido = true where id = $1`, [id]);
+  await como(db, U.tes, `update public.gastos set anulado = true, motivo_anulacion = 'Cargado dos veces' where id = $1`, [id]);
+});
