@@ -42,15 +42,15 @@ returns boolean language sql stable security definer set search_path = public as
   );
 $$;
 
-create function public.es_tesorero() returns boolean language sql stable as $$
+create function public.es_tesorero() returns boolean language sql stable set search_path = public as $$
   select public.tiene_rol('tesorero');
 $$;
 
-create function public.es_revisor() returns boolean language sql stable as $$
+create function public.es_revisor() returns boolean language sql stable set search_path = public as $$
   select public.tiene_rol('revisor');
 $$;
 
-create function public.es_staff() returns boolean language sql stable as $$
+create function public.es_staff() returns boolean language sql stable set search_path = public as $$
   select public.tiene_rol('tesorero') or public.tiene_rol('revisor');
 $$;
 
@@ -68,7 +68,7 @@ create table public.valores_capita (
 );
 
 create function public.valor_capita(p_fecha date default current_date)
-returns numeric language sql stable as $$
+returns numeric language sql stable set search_path = public as $$
   select monto from public.valores_capita
   where vigente_desde <= p_fecha order by vigente_desde desc limit 1;
 $$;
@@ -446,7 +446,7 @@ create trigger imputaciones_control before insert on public.imputaciones
 
 -- Movimientos que no se editan: solo se anulan con motivo (y un gasto se marca rendido)
 create function public.solo_anular()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = public as $$
 declare
   libres text[] := array['anulado', 'motivo_anulacion', 'rendido'];
 begin
