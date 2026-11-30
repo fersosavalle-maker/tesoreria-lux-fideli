@@ -234,8 +234,7 @@ test('un pago adelantado queda a favor y se aplica cuando se genera el mes', asy
   const pago = await informar(db, U.a, P.a, 90000);
   await resolver(db, U.tes, pago, 'aprobado');
   assert.equal(Number((await estado(db, U.a, P.a)).saldo_a_favor), 45000);
-  await como(db, U.tes, `select public.generar_capitas('2026-12-01')`);
-  await como(db, U.tes, `select public.imputar_saldo($1)`, [P.a]);
+  await como(db, U.tes, `select public.generar_capitas('2026-12-01')`); // aplica el saldo a favor solo
   const e = await estado(db, U.a, P.a);
   assert.equal(Number(e.capitas_adeudadas), 0);
   assert.equal(Number(e.saldo_a_favor), 0);

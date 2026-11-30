@@ -1,0 +1,56 @@
+// Las filas que devuelve Supabase se convierten al formato de la demo y dan las mismas cuentas.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { armarBase } from '../src/datos/armar.js';
+import { estadoCuenta, mesesDelAnio, posicion, generarCapitas, crearDemo } from '../src/datos/demo.js';
+
+const U = 'u-1';
+const filas = {
+  personas: [{ id: 'p1', legajo: 17529, apellido: 'SOSA VALLE', nombres: 'Fernando', grado: 3, email: 'f@x.com',
+    estado: 'activo', condicion: 'plena', motivo_estado: null, estado_desde: null, user_id: U }],
+  roles: [{ user_id: U, rol: 'tesorero', desde: '2026-01-01', hasta: null }, { user_id: U, rol: 'admin', desde: '2026-01-01', hasta: null }],
+  valores: [{ vigente_desde: '2026-11-01', monto: '45000.00' }, { vigente_desde: '2026-08-01', monto: '40000.00' }],
+  cargos: [{ id: 'c1', persona_id: 'p1', periodo: '2026-11-01', concepto: 'capita', capitas: '1.000000', valor_congelado: null, anulado: false, creado_en: '2026-11-01T00:00:00Z' },
+           { id: 'c2', persona_id: 'p1', periodo: '2026-12-01', concepto: 'capita', capitas: '1.000000', valor_congelado: null, anulado: false, creado_en: '2026-12-01T00:00:00Z' }],
+  pagos: [{ id: 'g1', persona_id: 'p1', fecha: '2026-11-10', monto: '45000.00', medio: 'transferencia', nro_operacion: null,
+    titular_tercero: null, comprobante: 'p1/a.jpg', estado: 'aprobado', motivo: null, creado_en: '2026-11-10T12:00:00Z' }],
+  imputaciones: [{ pago_id: 'g1', cargo_id: 'c1', monto: '45000.00', valor_capita: '45000.00', capitas: '1.000000' }],
+  recibos: [{ numero: 7, pago_id: 'g1' }],
+  movimientos: [{ id: 'm1', tipo: 'deposito', concepto: 'Depósito', monto: '45000.00', fecha: '2026-12-02', anulado: false }],
+  gastos: [],
+  apertura: [{ fecha: '2026-12-01', en_poder_tesorero: '165800.00', saldo_gt: '1081692.00' }],
+};
+
+test('arma la base desde las filas de Supabase', () => {
+  const db = armarBase(filas, U, '2026-12-05');
+  assert.equal(db.rol, 'tesorero');
+  assert.equal(db.yo, 'p1');
+  assert.deepEqual(db.valores.map((v) => v[0]), ['2026-08', '2026-11']);
+  assert.equal(db.pagos[0].recibo, 7);
+  const e = estadoCuenta(db, 'p1');
+  assert.equal(e.capitasAdeudadas, 1); // diciembre
+  assert.equal(e.deudaHoy, 45000);
+  const meses = mesesDelAnio(db, 'p1').map((m) => m.estado);
+  assert.equal(meses[10], 'pagada');
+  assert.equal(meses[11], 'debe');
+  assert.equal(posicion(db).saldoGT, 1081692 + 45000);
+  assert.equal(posicion(db).enPoder, 165800 - 45000); // el pago de noviembre es anterior a la apertura
+});
+
+test('sin roles es hermano; sin apertura no se rompe', () => {
+  const db = armarBase({ ...filas, roles: [], apertura: [] }, U, '2026-12-05');
+  assert.equal(db.rol, 'hermano');
+  assert.equal(posicion(db).saldoGT, 45000);
+});
+
+test('generar las cápitas del mes en la demo aplica los saldos a favor', () => {
+  const db = crearDemo();
+  db.hoy = '2026-12-02';
+  const torres = db.personas.find((p) => p.apellido === 'TORRES').id;
+  assert.equal(estadoCuenta(db, torres).saldoAFavor, 45000);
+  const n = generarCapitas(db, '2026-12');
+  assert.ok(n >= 20);
+  assert.equal(generarCapitas(db, '2026-12'), 0);
+  assert.equal(estadoCuenta(db, torres).saldoAFavor, 0);
+  assert.equal(estadoCuenta(db, torres).capitasAdeudadas, 0);
+});

@@ -1,0 +1,51 @@
+// Convierte las filas de Supabase al mismo formato que usa la demostración,
+// así las pantallas y las cuentas son una sola.
+
+const num = (v) => (v === null || v === undefined ? null : Number(v));
+
+export function hoyArgentina() {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });
+}
+
+export function armarBase(f, userId, hoy = hoyArgentina()) {
+  const recibos = new Map((f.recibos || []).map((r) => [r.pago_id, Number(r.numero)]));
+  const rolesActivos = (f.roles || [])
+    .filter((r) => r.user_id === userId && r.desde <= hoy && (!r.hasta || r.hasta >= hoy))
+    .map((r) => r.rol);
+  const yo = (f.personas || []).find((p) => p.user_id === userId);
+  const apertura = (f.apertura || [])[0];
+  return {
+    hoy,
+    yo: yo?.id || null,
+    rol: rolesActivos.includes('tesorero') ? 'tesorero' : rolesActivos.includes('revisor') ? 'revisor' : 'hermano',
+    valores: (f.valores || [])
+      .map((v) => [v.vigente_desde.slice(0, 7), Number(v.monto)])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+    personas: (f.personas || []).map((p) => ({
+      id: p.id, legajo: p.legajo, apellido: p.apellido, nombres: p.nombres, grado: p.grado, email: p.email,
+      estado: p.estado, condicion: p.condicion, nota: p.condicion === 'exenta' ? 'Exento' : '',
+      motivoEstado: p.motivo_estado || '', estadoDesde: p.estado_desde || '',
+    })),
+    cargos: (f.cargos || []).map((c) => ({
+      id: c.id, personaId: c.persona_id, periodo: c.periodo ? c.periodo.slice(0, 7) : null, concepto: c.concepto,
+      capitas: Number(c.capitas), valorCongelado: num(c.valor_congelado), anulado: c.anulado, creado: c.creado_en,
+    })),
+    pagos: (f.pagos || []).map((p) => ({
+      id: p.id, orden: p.creado_en, personaId: p.persona_id, fecha: p.fecha, monto: Number(p.monto), medio: p.medio,
+      nroOperacion: p.nro_operacion || '', titular: p.titular_tercero || '', comprobante: p.comprobante_url || null,
+      comprobanteRuta: p.comprobante || null, estado: p.estado, motivo: p.motivo || '', recibo: recibos.get(p.id) || null,
+    })),
+    imputaciones: (f.imputaciones || []).map((i) => ({
+      pagoId: i.pago_id, cargoId: i.cargo_id, monto: Number(i.monto), valor: Number(i.valor_capita), capitas: Number(i.capitas),
+    })),
+    movimientos: (f.movimientos || []).filter((m) => !m.anulado).map((m) => ({
+      id: m.id, tipo: m.tipo, concepto: m.concepto, monto: Number(m.monto), fecha: m.fecha,
+    })),
+    gastos: (f.gastos || []).filter((g) => !g.anulado).map((g) => ({
+      id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha,
+    })),
+    apertura: apertura
+      ? { fecha: apertura.fecha, enPoder: Number(apertura.en_poder_tesorero), saldoGT: Number(apertura.saldo_gt) }
+      : { fecha: '2000-01-01', enPoder: 0, saldoGT: 0 },
+  };
+}

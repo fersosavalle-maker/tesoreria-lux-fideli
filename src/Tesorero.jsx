@@ -1,8 +1,7 @@
-import { useMemo, useState } from 'react';
-import { almacen, useBase } from './datos/almacen.js';
-import { HOY, aprobar, cambiarEstado, cobrarEfectivo, estadoCuenta, mesesDelAnio, posicion, rechazar,
-  registrarGasto, registrarMovimiento } from './datos/demo.js';
-import { capitas, fecha, pesos } from './datos/formato.js';
+import { useState } from 'react';
+import { hacer, useBase } from './datos/almacen.js';
+import { estadoCuenta, mesesDelAnio, posicion } from './datos/demo.js';
+import { MESES, capitas, fecha, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -16,10 +15,23 @@ function useAviso() {
 
 export function Panel({ abrirFicha }) {
   const db = useBase();
+  const [aviso, mostrar] = useAviso();
+  const [generando, setGenerando] = useState(false);
   const pos = posicion(db);
+  const mesIdx = Number(db.hoy.slice(5, 7)) - 1;
+  const periodo = db.hoy.slice(0, 7);
+  const mes = MESES[mesIdx];
   const activos = db.personas.filter(pagan);
-  const noviembre = activos.map((p) => ({ p, estado: mesesDelAnio(db, p.id)[10].estado }));
-  const cuenta = (e) => noviembre.filter((x) => x.estado === e).length;
+  const delMes = activos.map((p) => ({ p, estado: mesesDelAnio(db, p.id)[mesIdx].estado }));
+  const cuenta = (e) => delMes.filter((x) => x.estado === e).length;
+  const faltaGenerar = activos.some((p) => !db.cargos.some((c) => c.personaId === p.id && c.periodo === periodo && c.concepto === 'capita'));
+  const generar = async () => {
+    setGenerando(true);
+    try {
+      const n = await hacer('generarCapitas', periodo);
+      mostrar(`Listo: ${n} cápitas de ${mes} generadas. Los saldos a favor ya se aplicaron.`);
+    } catch (err) { mostrar(err.message); } finally { setGenerando(false); }
+  };
   const morosos = db.personas
     .map((p) => ({ p, e: estadoCuenta(db, p.id) }))
     .filter((x) => x.e.capitasAdeudadas >= 2)
@@ -27,8 +39,14 @@ export function Panel({ abrirFicha }) {
   const pendientes = db.pagos.filter((p) => p.estado === 'pendiente').length;
   return (
     <>
-      <h1>Noviembre de 2026</h1>
-      <p className="sub">Tesorería · al {fecha(HOY)}</p>
+      <h1>{mes.charAt(0).toUpperCase() + mes.slice(1)} de {db.hoy.slice(0, 4)}</h1>
+      <p className="sub">Tesorería · al {fecha(db.hoy)}</p>
+      {faltaGenerar && db.rol === 'tesorero' && (
+        <div className="llamado">
+          <p>Las cápitas de {mes} todavía no se generaron.</p>
+          <button className="btn" onClick={generar} disabled={generando}>{generando ? 'Generando…' : `Generar cápitas de ${mes}`}</button>
+        </div>
+      )}
       <div className="cifras">
         <div><p className="cifra-et">En tu poder</p><p className="cifra-val">{pesos(pos.enPoder)}</p></div>
         <div><p className="cifra-et">Gran Tesorería</p><p className="cifra-val">{pesos(pos.saldoGT)}</p></div>
@@ -37,9 +55,9 @@ export function Panel({ abrirFicha }) {
         </button>
       </div>
       <section className="bloque">
-        <h2>{cuenta('pagada')} de {activos.length} hermanos pagaron noviembre</h2>
+        <h2>{cuenta('pagada')} de {activos.length} hermanos pagaron {mes}</h2>
         <ul className="cobranza">
-          {noviembre.map(({ p, estado }) => (
+          {delMes.map(({ p, estado }) => (
             <li key={p.id}>
               <button className={`sello ${estado}`} onClick={() => abrirFicha(p.id)}
                 aria-label={`${nombreCorto(p)}: ${estado === 'pagada' ? 'pagó' : estado === 'revision' ? 'en revisión' : 'debe'}`}>
@@ -75,6 +93,7 @@ export function Panel({ abrirFicha }) {
           </ul>
         )}
       </section>
+      <Aviso texto={aviso} />
     </>
   );
 }
@@ -87,15 +106,20 @@ export function Pendientes() {
   const lista = db.pagos.filter((p) => p.estado === 'pendiente').sort((a, b) => a.fecha.localeCompare(b.fecha));
   const persona = (id) => db.personas.find((p) => p.id === id);
 
-  const okAprobar = (p) => {
-    const r = almacen.hacer(aprobar, p.id);
-    mostrar(`Aprobado. Recibo N.º ${r.recibo} emitido para ${nombreCorto(persona(p.personaId))}.`);
+  const okAprobar = async (p) => {
+    const quien = nombreCorto(persona(p.personaId));
+    try {
+      const r = await hacer('aprobar', p.id);
+      mostrar(`Aprobado. Recibo N.º ${r.recibo} emitido para ${quien}.`);
+    } catch (err) { mostrar(err.message); }
   };
-  const okRechazar = (p) => {
+  const okRechazar = async (p) => {
     if (!motivo.trim()) return;
-    almacen.hacer(rechazar, p.id, motivo);
-    setRechazando(null); setMotivo('');
-    mostrar('Rechazado. El hermano ve el motivo y puede volver a informarlo.');
+    try {
+      await hacer('rechazar', p.id, motivo);
+      setRechazando(null); setMotivo('');
+      mostrar('Rechazado. El hermano ve el motivo y puede volver a informarlo.');
+    } catch (err) { mostrar(err.message); }
   };
 
   return (
@@ -122,7 +146,10 @@ export function Pendientes() {
                 {p.nroOperacion && <div><dt>Operación</dt><dd>{p.nroOperacion}</dd></div>}
                 {p.titular && <div><dt>Pagó</dt><dd className="alerta">{p.titular} (otra persona)</dd></div>}
               </dl>
-              {p.comprobante && <img className="comprobante" src={p.comprobante} alt={`Comprobante de ${nombreCorto(h)}`} />}
+              {p.comprobante && (/\.pdf$/i.test(p.comprobanteRuta || '')
+                ? <a className="enlace" href={p.comprobante} target="_blank" rel="noreferrer">Abrir el comprobante (PDF)</a>
+                : <img className="comprobante" src={p.comprobante} alt={`Comprobante de ${nombreCorto(h)}`} />)}
+              {!p.comprobante && <p className="fila-sub">Sin comprobante adjunto.</p>}
               {rechazando === p.id ? (
                 <div className="rechazo">
                   <label htmlFor={`motivo-${p.id}`}>Motivo del rechazo (lo ve el hermano)</label>
@@ -209,16 +236,18 @@ export function Ficha({ personaId, onCerrar }) {
   const [msj, setMsj] = useState('');
   const [error, setError] = useState('');
 
-  const cobrar = (ev) => {
+  const cobrar = async (ev) => {
     ev.preventDefault();
     const n = Math.round(Number(String(monto).replace(/\D/g, '')));
     if (!n) return setError('Indicá el monto recibido.');
-    const pago = almacen.hacer(cobrarEfectivo, personaId, n);
-    setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}; el hermano recibe el aviso.`); setMonto('');
+    try {
+      const pago = await hacer('cobrarEfectivo', personaId, n);
+      setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}; el hermano recibe el aviso.`); setMonto('');
+    } catch (err) { setError(err.message); }
   };
-  const guardarEstado = (ev) => {
+  const guardarEstado = async (ev) => {
     ev.preventDefault();
-    try { almacen.hacer(cambiarEstado, personaId, estado, motivo); setError(''); setMsj('Estado actualizado.'); }
+    try { await hacer('cambiarEstado', personaId, estado, motivo); setError(''); setMsj('Estado actualizado.'); }
     catch (err) { setError(err.message); }
   };
 
@@ -265,19 +294,20 @@ export function Tesoro() {
   const db = useBase();
   const pos = posicion(db);
   const [tipo, setTipo] = useState('deposito');
-  const [form, setForm] = useState({ concepto: '', monto: '', fecha: HOY });
+  const [form, setForm] = useState({ concepto: '', monto: '', fecha: db.hoy });
   const [aviso, mostrar] = useAviso();
-  const movimientos = useMemo(() => [...db.movimientos].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8),
-    [db.movimientos.length]);
+  const movimientos = [...db.movimientos].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8);
 
-  const guardar = (ev) => {
+  const guardar = async (ev) => {
     ev.preventDefault();
     const monto = Math.round(Number(String(form.monto).replace(/\D/g, '')));
     if (!monto || (tipo === 'gasto' && !form.concepto.trim())) return;
-    if (tipo === 'gasto') almacen.hacer(registrarGasto, { ...form, monto });
-    else almacen.hacer(registrarMovimiento, { tipo: 'deposito', concepto: 'Depósito del tesorero', monto, fecha: form.fecha });
-    setForm({ concepto: '', monto: '', fecha: HOY });
-    mostrar(tipo === 'gasto' ? 'Gasto registrado. Acordate de guardar el comprobante.' : 'Depósito registrado.');
+    try {
+      if (tipo === 'gasto') await hacer('registrarGasto', { ...form, monto });
+      else await hacer('registrarMovimiento', { tipo: 'deposito', concepto: 'Depósito del tesorero', monto, fecha: form.fecha });
+      setForm({ concepto: '', monto: '', fecha: db.hoy });
+      mostrar(tipo === 'gasto' ? 'Gasto registrado. Acordate de guardar el comprobante.' : 'Depósito registrado.');
+    } catch (err) { mostrar(err.message); }
   };
 
   return (
@@ -286,7 +316,7 @@ export function Tesoro() {
       <p className="sub">Cuánto tenés vos y cuánto hay en la Gran Tesorería</p>
       <section className="cuenta">
         <dl>
-          <div><dt>Cobrado desde el {fecha(db.apertura.fecha)}</dt><dd>{pesos(pos.cobrado)}</dd></div>
+          <div><dt>{db.apertura.fecha > '2001' ? `Cobrado desde el ${fecha(db.apertura.fecha)}` : 'Cobrado'}</dt><dd>{pesos(pos.cobrado)}</dd></div>
           <div><dt>Depositado en la Gran Tesorería</dt><dd>−{pesos(pos.depositado)}</dd></div>
           <div><dt>Gastos del taller</dt><dd>−{pesos(pos.gastos)}</dd></div>
           <div className="total"><dt>En tu poder</dt><dd>{pesos(pos.enPoder)}</dd></div>
@@ -307,7 +337,7 @@ export function Tesoro() {
           <div className="campo-pesos"><span aria-hidden="true">$</span>
             <input aria-label="Monto" inputMode="numeric" value={form.monto} onChange={(ev) => setForm({ ...form, monto: ev.target.value })} />
           </div>
-          <input aria-label="Fecha" type="date" value={form.fecha} max={HOY} onChange={(ev) => setForm({ ...form, fecha: ev.target.value })} />
+          <input aria-label="Fecha" type="date" value={form.fecha} max={db.hoy} onChange={(ev) => setForm({ ...form, fecha: ev.target.value })} />
         </div>
         <button className="btn" type="submit">Guardar</button>
       </form>

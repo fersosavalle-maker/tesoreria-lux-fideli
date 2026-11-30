@@ -1,0 +1,105 @@
+// Fuente real: Supabase. Lo que cada uno ve y puede hacer lo deciden las reglas de la base;
+// acá solo se leen las tablas, se arma la base local y se mandan las acciones.
+import { createClient } from '@supabase/supabase-js';
+import { CONFIG } from './config.js';
+import { armarBase, hoyArgentina } from './armar.js';
+
+export const cliente = createClient(CONFIG.url, CONFIG.clave, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
+});
+
+// Mensajes de la base y de Supabase en castellano
+export function traducir(error) {
+  const m = error?.message || String(error);
+  if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para hacer eso.';
+  if (/Database error saving new user|no está en el padrón/i.test(m))
+    return 'Ese mail no figura en el padrón de la logia. Si es un error, hablá con el tesorero.';
+  if (/not authorized|Email address .* not authorized/i.test(m))
+    return 'Todavía no se pueden mandar mails a esa dirección: falta configurar el correo de la app.';
+  if (/rate limit|too many|security purposes/i.test(m)) return 'Se pidieron demasiados links. Esperá unos minutos y probá de nuevo.';
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'No hay conexión con la base. Revisá internet y probá de nuevo.';
+  return m;
+}
+
+const leer = async (consulta) => {
+  const { data, error } = await consulta;
+  if (error) throw new Error(traducir(error));
+  return data;
+};
+
+export async function cargar() {
+  const { data: { session } } = await cliente.auth.getSession();
+  if (!session) return null;
+  const t = (tabla) => leer(cliente.from(tabla).select('*'));
+  const [personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura] =
+    await Promise.all(['personas', 'roles', 'valores_capita', 'cargos', 'pagos', 'imputaciones', 'recibos',
+      'movimientos_gt', 'gastos', 'apertura'].map(t));
+
+  // Comprobantes de pagos pendientes: enlaces privados que vencen en 10 minutos
+  const conArchivo = pagos.filter((p) => p.estado === 'pendiente' && p.comprobante);
+  if (conArchivo.length) {
+    const { data } = await cliente.storage.from('comprobantes').createSignedUrls(conArchivo.map((p) => p.comprobante), 600);
+    const urls = new Map((data || []).map((d) => [d.path, d.signedUrl]));
+    for (const p of conArchivo) p.comprobante_url = urls.get(p.comprobante) || null;
+  }
+  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura },
+    session.user.id, hoyArgentina());
+  db.email = session.user.email;
+  return db;
+}
+
+const unaFila = async (consulta) => {
+  const filas = await leer(consulta);
+  if (!filas || filas.length === 0) throw new Error('No tenés permiso para hacer eso.');
+  return filas[0];
+};
+
+export const acciones = {
+  async informarPago({ personaId, monto, fecha, medio, nroOperacion, titular, archivo }) {
+    let ruta = null;
+    if (archivo) {
+      const ext = (archivo.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      ruta = `${personaId}/${crypto.randomUUID()}.${ext}`;
+      const { error } = await cliente.storage.from('comprobantes').upload(ruta, archivo, { contentType: archivo.type, upsert: false });
+      if (error) throw new Error(traducir(error));
+    }
+    return unaFila(cliente.from('pagos').insert({ persona_id: personaId, fecha, monto, medio,
+      nro_operacion: nroOperacion || null, titular_tercero: titular || null, comprobante: ruta }).select('id, monto, fecha'));
+  },
+  async aprobar(pagoId) {
+    return unaFila(cliente.from('pagos').update({ estado: 'aprobado' }).eq('id', pagoId).select('id'));
+  },
+  async rechazar(pagoId, motivo) {
+    if (!motivo?.trim()) throw new Error('Rechazar un pago requiere un motivo');
+    return unaFila(cliente.from('pagos').update({ estado: 'rechazado', motivo: motivo.trim() }).eq('id', pagoId).select('id'));
+  },
+  async cobrarEfectivo(personaId, monto) {
+    return unaFila(cliente.from('pagos').insert({ persona_id: personaId, fecha: hoyArgentina(), monto,
+      medio: 'efectivo', estado: 'aprobado' }).select('id'));
+  },
+  async cambiarEstado(personaId, estado, motivo) {
+    return unaFila(cliente.from('personas').update({ estado, motivo_estado: motivo?.trim() || null, estado_desde: null })
+      .eq('id', personaId).select('id'));
+  },
+  async generarCapitas(periodo) {
+    return leer(cliente.rpc('generar_capitas', { p_periodo: `${periodo}-01` }));
+  },
+  async registrarMovimiento({ tipo, concepto, monto, fecha }) {
+    return unaFila(cliente.from('movimientos_gt').insert({ tipo, concepto, monto, fecha }).select('id'));
+  },
+  async registrarGasto({ concepto, monto, fecha }) {
+    return unaFila(cliente.from('gastos').insert({ concepto, monto, fecha }).select('id'));
+  },
+};
+
+export async function pedirLink(email) {
+  const { error } = await cliente.auth.signInWithOtp({
+    email: email.trim().toLowerCase(),
+    options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true },
+  });
+  if (error) throw new Error(traducir(error));
+}
+
+export async function salir() {
+  await cliente.auth.signOut();
+}

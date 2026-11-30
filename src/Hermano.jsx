@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { almacen, useBase } from './datos/almacen.js';
-import { HOY, estadoCuenta, informarPago, valorCapita } from './datos/demo.js';
-import { capitas, fecha, pesos } from './datos/formato.js';
+import { hacer, useBase } from './datos/almacen.js';
+import { estadoCuenta, valorCapita } from './datos/demo.js';
+import { capitas, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -40,11 +40,12 @@ export function Inicio() {
         <button className="btn claro" onClick={() => ir('pagar')}>Informar un pago</button>
       </section>
       <section className="bloque">
-        <h2>Tus cápitas de 2026</h2>
+        <h2>Tus cápitas de {db.hoy.slice(0, 4)}</h2>
         <GrillaAnio db={db} personaId={yo.id} />
       </section>
       <p className="nota">
-        La cápita vale <strong>{pesos(valorCapita())}</strong> desde noviembre de 2026. Una cápita atrasada se paga
+        La cápita vale <strong>{pesos(valorCapita(db))}</strong>
+        {db.valores.length ? ` desde ${periodoLargo(db.valores.at(-1)[0])}` : ''}. Una cápita atrasada se paga
         al valor del día en que se paga.
       </p>
     </>
@@ -55,11 +56,12 @@ export function Pagar() {
   const db = useBase();
   const yo = db.personas.find((p) => p.id === db.yo);
   const e = estadoCuenta(db, yo.id);
-  const [form, setForm] = useState({ monto: e.deudaHoy || valorCapita(), fecha: HOY, medio: 'transferencia',
+  const [form, setForm] = useState({ monto: e.deudaHoy || valorCapita(db) || '', fecha: db.hoy, medio: 'transferencia',
     nroOperacion: '', tercero: false, titular: '' });
   const [archivo, setArchivo] = useState(null);
   const [error, setError] = useState('');
   const [listo, setListo] = useState(null);
+  const [enviando, setEnviando] = useState(false);
   const cambiar = (k) => (ev) => setForm({ ...form, [k]: ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value });
 
   const elegirArchivo = (ev) => {
@@ -67,20 +69,29 @@ export function Pagar() {
     if (!f) return;
     if (f.size > 8 * 1024 * 1024) { setError('El archivo pesa más de 8 MB. Probá con una captura de pantalla.'); return; }
     const lector = new FileReader();
-    lector.onload = () => setArchivo({ nombre: f.name, url: lector.result, imagen: f.type.startsWith('image/') });
+    lector.onload = () => setArchivo({ nombre: f.name, url: lector.result, imagen: f.type.startsWith('image/'), file: f });
     lector.readAsDataURL(f);
     setError('');
   };
 
-  const enviar = (ev) => {
+  const enviar = async (ev) => {
     ev.preventDefault();
+    if (enviando) return;
     const monto = Math.round(Number(String(form.monto).replace(/\D/g, '')));
     if (!monto) return setError('Indicá el monto que pagaste.');
     if (!archivo) return setError('Adjuntá el comprobante: una captura o el PDF de la transferencia.');
     if (form.tercero && !form.titular.trim()) return setError('Indicá quién hizo el pago.');
-    const pago = almacen.hacer(informarPago, { personaId: yo.id, monto, fecha: form.fecha, medio: form.medio,
-      nroOperacion: form.nroOperacion, titular: form.tercero ? form.titular : '', comprobante: archivo.url });
-    setListo(pago);
+    setEnviando(true);
+    setError('');
+    try {
+      const pago = await hacer('informarPago', { personaId: yo.id, monto, fecha: form.fecha, medio: form.medio,
+        nroOperacion: form.nroOperacion, titular: form.tercero ? form.titular : '', comprobante: archivo.url, archivo: archivo.file });
+      setListo(pago);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setEnviando(false);
+    }
   };
 
   if (listo) {
@@ -110,7 +121,7 @@ export function Pagar() {
       </div>
 
       <label htmlFor="fecha">Fecha del pago</label>
-      <input id="fecha" type="date" value={form.fecha} max={HOY} onChange={cambiar('fecha')} />
+      <input id="fecha" type="date" value={form.fecha} max={db.hoy} onChange={cambiar('fecha')} />
 
       <fieldset>
         <legend>¿Cómo pagaste?</legend>
@@ -147,7 +158,7 @@ export function Pagar() {
       )}
 
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="btn ancho" type="submit">Enviar al tesorero</button>
+      <button className="btn ancho" type="submit" disabled={enviando}>{enviando ? 'Enviando…' : 'Enviar al tesorero'}</button>
     </form>
   );
 }
@@ -157,11 +168,12 @@ const ESTADOS_PAGO = { aprobado: 'Aprobado', pendiente: 'En revisión', rechazad
 export function Pagos() {
   const db = useBase();
   const [abierto, setAbierto] = useState(null);
-  const mios = db.pagos.filter((p) => p.personaId === db.yo).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.orden - a.orden);
+  const mios = db.pagos.filter((p) => p.personaId === db.yo)
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.orden).localeCompare(String(a.orden), undefined, { numeric: true }));
   return (
     <>
       <h1>Mis pagos</h1>
-      <p className="sub">{mios.length} pagos en 2026</p>
+      <p className="sub">{mios.length === 0 ? 'Todavía no hay pagos registrados.' : `${mios.length} ${mios.length === 1 ? 'pago registrado' : 'pagos registrados'}`}</p>
       <ul className="lista">
         {mios.map((p) => (
           <li key={p.id} className="fila">

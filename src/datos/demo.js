@@ -5,10 +5,11 @@ export const HOY = '2026-11-30';
 
 const VALORES = [['2026-01', 33000], ['2026-02', 36000], ['2026-05', 38000], ['2026-08', 40000], ['2026-11', 45000]];
 
-export function valorCapita(fechaIso = HOY) {
+// db.valores: [['2026-11', 45000], ...]; db.hoy: 'aaaa-mm-dd'. Sirve igual para la demo y para la base real.
+export function valorCapita(db, fechaIso = db.hoy) {
   const p = fechaIso.slice(0, 7);
   let v = null;
-  for (const [desde, monto] of VALORES) if (desde <= p) v = monto;
+  for (const [desde, monto] of db.valores) if (desde <= p) v = monto;
   return v;
 }
 
@@ -43,7 +44,7 @@ export function imputar(db, personaId, fechaIso) {
       .sort((a, b) => (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
     for (const cargo of cargos) {
       if (resto <= 0) break;
-      const valor = cargo.valorCongelado || valorCapita(fechaIso);
+      const valor = cargo.valorCongelado || valorCapita(db, fechaIso);
       const pendientePesos = Math.round(pendienteDeCargo(db, cargo) * valor);
       if (pendientePesos <= 0) continue;
       const monto = Math.min(resto, pendientePesos);
@@ -70,27 +71,28 @@ export function estadoCuenta(db, personaId) {
   return {
     capitasAdeudadas: Math.round(capitasAdeudadas * 100) / 100,
     derechosPesos: congelados,
-    deudaHoy: Math.round(capitasAdeudadas * valorCapita()) + congelados,
+    deudaHoy: Math.round(capitasAdeudadas * (valorCapita(db) || 0)) + congelados,
     saldoAFavor,
     enRevision,
   };
 }
 
 // Estado de cada mes del año para la grilla: pagada, revision, debe, futura o nocorre
-export function mesesDelAnio(db, personaId, anio = '2026') {
+export function mesesDelAnio(db, personaId, anio = db.hoy.slice(0, 4)) {
   const persona = db.personas.find((p) => p.id === personaId);
   const ec = estadoCuenta(db, personaId);
   let enRevisionPesos = ec.enRevision.reduce((s, p) => s + p.monto, 0);
-  let adelantadas = Math.floor(ec.saldoAFavor / valorCapita());
-  const hoy = HOY.slice(0, 7);
+  const vc = valorCapita(db) || 1;
+  let adelantadas = Math.floor(ec.saldoAFavor / vc);
+  const hoy = db.hoy.slice(0, 7);
   return Array.from({ length: 12 }, (_, i) => {
     const periodo = `${anio}-${String(i + 1).padStart(2, '0')}`;
     const cargo = db.cargos.find((c) => c.personaId === personaId && c.periodo === periodo && !c.anulado);
     if (cargo) {
       const p = pendienteDeCargo(db, cargo);
       if (p <= 1e-6) return { periodo, estado: 'pagada' };
-      if (enRevisionPesos >= p * valorCapita() - 1) {
-        enRevisionPesos -= p * valorCapita();
+      if (enRevisionPesos >= p * vc - 1) {
+        enRevisionPesos -= p * vc;
         return { periodo, estado: 'revision' };
       }
       return { periodo, estado: 'debe' };
@@ -129,7 +131,7 @@ export function rechazar(db, pagoId, motivo) {
   pago.motivo = motivo.trim();
 }
 
-export function cobrarEfectivo(db, personaId, monto, fechaIso = HOY) {
+export function cobrarEfectivo(db, personaId, monto, fechaIso = db.hoy) {
   const pago = informarPago(db, { personaId, monto, fecha: fechaIso, medio: 'efectivo', cargadoPor: 'tesorero' });
   return aprobar(db, pago.id);
 }
@@ -139,7 +141,19 @@ export function cambiarEstado(db, personaId, estado, motivo) {
   const p = db.personas.find((x) => x.id === personaId);
   p.estado = estado;
   p.motivoEstado = motivo?.trim() || '';
-  p.estadoDesde = HOY;
+  p.estadoDesde = db.hoy;
+}
+
+export function generarCapitas(db, periodo) {
+  let n = 0;
+  for (const p of db.personas) {
+    if (p.estado !== 'activo' || p.condicion === 'exenta') continue;
+    if (db.cargos.some((c) => c.personaId === p.id && c.periodo === periodo && c.concepto === 'capita')) continue;
+    db.cargos.push({ id: nuevoId('cg'), personaId: p.id, periodo, concepto: 'capita', capitas: 1, creado: periodo });
+    n++;
+  }
+  for (const p of db.personas) imputar(db, p.id, db.hoy);
+  return n;
 }
 
 export function registrarMovimiento(db, { tipo, concepto, monto, fecha }) {
@@ -193,7 +207,8 @@ function comprobanteDeEjemplo(nombre) {
 export function crearDemo() {
   secuencia = 0;
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
-    ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null };
+    ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
+    valores: VALORES, hoy: HOY, rol: 'tesorero' };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');
@@ -207,7 +222,7 @@ export function crearDemo() {
       db.cargos.push({ id: nuevoId('cg'), personaId: id, periodo: per(m), concepto: 'capita', capitas: 1, creado: per(m) });
       if ((op.debe || []).includes(m) || (op.revision && m === 11)) continue;
       const f = `${per(m)}-${String(3 + (i % 9)).padStart(2, '0')}`;
-      const pago = informarPago(db, { personaId: id, monto: valorCapita(f), fecha: f,
+      const pago = informarPago(db, { personaId: id, monto: valorCapita(db, f), fecha: f,
         medio: i % 3 ? 'transferencia' : 'billetera', nroOperacion: String(4100000 + i * 97 + m) });
       aprobar(db, pago.id);
     }
@@ -236,7 +251,7 @@ export function crearDemo() {
       .reduce((s, p) => s + p.monto, 0);
     registrarMovimiento(db, { tipo: 'debito', fecha: `${per(m)}-10`,
       concepto: `Cápita ${m}/2026, C.M.I. y Fondo Inmobiliario`,
-      monto: Math.round(20 * valorCapita(per(m)) * 0.86) + 26780 });
+      monto: Math.round(20 * valorCapita(db, `${per(m)}-01`) * 0.86) + 26780 });
     registrarMovimiento(db, { tipo: 'deposito', fecha: `${per(m)}-20`, concepto: 'Depósito del tesorero',
       monto: Math.floor(cobrado / 50000) * 50000 });
   }
