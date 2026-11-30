@@ -281,6 +281,19 @@ test('el suspendido no genera cápitas pero sigue viendo su cuenta', async () =>
   await informar(db, U.a, P.a, 45000); // y puede pagarla
 });
 
+test('el traspaso se carga solo desde la consola: entra aprobado, se imputa y no emite recibo', async () => {
+  const db = await nuevaBase();
+  // desde la consola (sin usuario de la app): B debía octubre y noviembre
+  await db.query(`insert into public.pagos (persona_id, fecha, monto, medio) values ($1, '2026-10-10', 40000, 'traspaso')`, [P.b]);
+  const e = await estado(db, U.b, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 1); // octubre a $40.000; queda noviembre
+  assert.equal((await como(db, U.tes, 'select * from public.recibos')).rows.length, 0);
+  // desde la app, nadie puede cargar un pago del traspaso, ni el tesorero
+  await assert.rejects(
+    como(db, U.tes, `insert into public.pagos (persona_id, fecha, monto, medio) values ($1, '2026-10-10', 40000, 'traspaso')`, [P.a]),
+    /consola/);
+});
+
 test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {
   const db = await nuevaBase();
   const id = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000) returning id`)).rows[0].id;

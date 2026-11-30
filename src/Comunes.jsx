@@ -3,7 +3,7 @@ import { mesesDelAnio, pendienteDeCargo } from './datos/demo.js';
 import { MESES, MESES_CORTOS, enLetras, fecha, periodoLargo, pesos } from './datos/formato.js';
 
 export const GRADOS = ['Candidato', 'Aprendiz', 'Compañero', 'Maestro'];
-export const MEDIOS = { billetera: 'Billetera', transferencia: 'Transferencia', efectivo: 'Efectivo' };
+export const MEDIOS = { billetera: 'Billetera', transferencia: 'Transferencia', efectivo: 'Efectivo', traspaso: 'Tesorero anterior' };
 
 const TRAZOS = {
   inicio: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',

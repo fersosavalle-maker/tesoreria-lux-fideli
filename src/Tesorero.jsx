@@ -23,6 +23,8 @@ export function Panel({ abrirFicha }) {
   const mes = MESES[mesIdx];
   const activos = db.personas.filter(pagan);
   const delMes = activos.map((p) => ({ p, estado: mesesDelAnio(db, p.id)[mesIdx].estado }));
+  const repetidos = new Set(activos.map((p) => p.apellido).filter((a, i, xs) => xs.indexOf(a) !== i));
+  const rotulo = (p) => (repetidos.has(p.apellido) ? `${apellido(p)} ${p.nombres.charAt(0)}.` : apellido(p));
   const cuenta = (e) => delMes.filter((x) => x.estado === e).length;
   const faltaGenerar = activos.some((p) => !db.cargos.some((c) => c.personaId === p.id && c.periodo === periodo && c.concepto === 'capita'));
   const generar = async () => {
@@ -64,7 +66,7 @@ export function Panel({ abrirFicha }) {
             <li key={p.id}>
               <button className={`sello ${estado}`} onClick={() => abrirFicha(p.id)}
                 aria-label={`${nombreCorto(p)}: ${estado === 'pagada' ? 'pagó' : estado === 'revision' ? 'en revisión' : 'debe'}`}>
-                <span className="mes">{apellido(p)}</span>
+                <span className="mes">{rotulo(p)}</span>
               </button>
             </li>
           ))}
@@ -248,6 +250,10 @@ export function Ficha({ personaId, onCerrar }) {
       setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}; el hermano recibe el aviso.`); setMonto('');
     } catch (err) { setError(err.message); }
   };
+  const registrarIniciacion = async () => {
+    try { await hacer('iniciar', personaId); setError(''); setMsj('Iniciación registrada: ya figura como Aprendiz y paga cápita desde el mes que viene.'); }
+    catch (err) { setError(err.message); }
+  };
   const guardarEstado = async (ev) => {
     ev.preventDefault();
     try { await hacer('cambiarEstado', personaId, estado, motivo); setError(''); setMsj('Estado actualizado.'); }
@@ -273,6 +279,13 @@ export function Ficha({ personaId, onCerrar }) {
           <button className="btn" type="submit">Registrar</button>
         </div>
       </form>
+      {p.estado === 'candidato' && (
+        <div className="mini">
+          <h3>Iniciación</h3>
+          <p className="fila-sub">Cuando se inicie, pasa a Aprendiz. Lo que le falte de la iniciación sigue a su valor congelado.</p>
+          <button className="btn secundario" onClick={registrarIniciacion}>Registrar iniciación</button>
+        </div>
+      )}
       {p.estado !== 'candidato' && (
         <form className="mini" onSubmit={guardarEstado}>
           <h3>Estado en la logia</h3>

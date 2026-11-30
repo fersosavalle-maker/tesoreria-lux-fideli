@@ -45,6 +45,7 @@ const DEMO = {
   cobrarEfectivo: (personaId, monto) => demo.cobrarEfectivo(estado.db, personaId, monto),
   cambiarEstado: (personaId, e, motivo) => demo.cambiarEstado(estado.db, personaId, e, motivo),
   generarCapitas: (periodo) => demo.generarCapitas(estado.db, periodo),
+  iniciar: (personaId) => demo.iniciar(estado.db, personaId),
   registrarMovimiento: (a) => demo.registrarMovimiento(estado.db, a),
   registrarGasto: (a) => demo.registrarGasto(estado.db, a),
 };

@@ -81,6 +81,12 @@ export const acciones = {
     return unaFila(cliente.from('personas').update({ estado, motivo_estado: motivo?.trim() || null, estado_desde: null })
       .eq('id', personaId).select('id'));
   },
+  async iniciar(personaId) {
+    const [a, m] = hoyArgentina().split('-').map(Number);
+    const siguiente = m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, '0')}-01`;
+    return unaFila(cliente.from('personas').update({ estado: 'activo', grado: 1, inicio_obligacion: siguiente, estado_desde: null })
+      .eq('id', personaId).eq('estado', 'candidato').select('id'));
+  },
   async generarCapitas(periodo) {
     return leer(cliente.rpc('generar_capitas', { p_periodo: `${periodo}-01` }));
   },

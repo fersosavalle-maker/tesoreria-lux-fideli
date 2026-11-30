@@ -156,6 +156,15 @@ export function generarCapitas(db, periodo) {
   return n;
 }
 
+// Candidato iniciado: pasa a Aprendiz y paga cápita desde el mes siguiente
+export function iniciar(db, personaId) {
+  const p = db.personas.find((x) => x.id === personaId);
+  if (p.estado !== 'candidato') throw new Error('Solo se inicia a un candidato');
+  p.estado = 'activo';
+  p.grado = 1;
+  p.estadoDesde = db.hoy;
+}
+
 export function registrarMovimiento(db, { tipo, concepto, monto, fecha }) {
   db.movimientos.push({ id: nuevoId('mv'), tipo, concepto, monto: Math.round(monto), fecha });
 }
