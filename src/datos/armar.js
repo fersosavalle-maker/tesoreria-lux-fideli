@@ -17,12 +17,15 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
   return {
     hoy,
     yo: yo?.id || null,
+    userId,
+    esAdmin: rolesActivos.includes('admin'),
+    roles: (f.roles || []).map((r) => ({ userId: r.user_id, rol: r.rol, desde: r.desde, hasta: r.hasta || null })),
     rol: rolesActivos.includes('tesorero') ? 'tesorero' : rolesActivos.includes('revisor') ? 'revisor' : 'hermano',
     valores: (f.valores || [])
       .map((v) => [v.vigente_desde.slice(0, 7), Number(v.monto)])
       .sort((a, b) => a[0].localeCompare(b[0])),
     personas: (f.personas || []).map((p) => ({
-      id: p.id, legajo: p.legajo, apellido: p.apellido, nombres: p.nombres, grado: p.grado, email: p.email,
+      id: p.id, userId: p.user_id || null, legajo: p.legajo, apellido: p.apellido, nombres: p.nombres, grado: p.grado, email: p.email,
       estado: p.estado, condicion: p.condicion, nota: p.condicion === 'exenta' ? 'Exento' : '',
       motivoEstado: p.motivo_estado || '', estadoDesde: p.estado_desde || '',
     })),

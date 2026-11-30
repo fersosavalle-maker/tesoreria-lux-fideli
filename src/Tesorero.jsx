@@ -1,10 +1,16 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { estadoCuenta, mesesDelAnio, posicion } from './datos/demo.js';
+import { estadoCuenta, mesesDelAnio, posicion, rolActivo } from './datos/demo.js';
 import { MESES, capitas, fecha, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
+const ROLES_APP = [
+  ['tesorero', 'Tesorero', 'Ve todo y opera la tesorería.'],
+  ['revisor', 'Revisor de cuentas', 'Ve todo, incluidas las ayudas económicas. Aprueba los pagos del tesorero.'],
+  ['admin', 'Administrador', 'Da y quita estos accesos.'],
+];
+const rolesDe = (db, p) => (p.userId ? ROLES_APP.filter(([r]) => rolActivo(db, p.userId, r)).map(([, et]) => et) : []);
 const pagan = (p) => p.estado === 'activo' && p.condicion !== 'exenta';
 
 function useAviso() {
@@ -215,7 +221,8 @@ export function Hermanos({ abrirFicha }) {
             <button className="fila" onClick={() => abrirFicha(p.id)}>
               <div>
                 <p className="fila-titulo">{nombreCorto(p)}</p>
-                <p className="fila-sub">{GRADOS[p.grado]}{p.nota ? ` · ${p.nota}` : ''}{p.estado === 'suspendido' || p.estado === 'baja' ? ` · ${p.estado === 'baja' ? 'Baja' : 'Suspendido'}` : ''}</p>
+                <p className="fila-sub">{GRADOS[p.grado]}{p.nota ? ` · ${p.nota}` : ''}{p.estado === 'suspendido' || p.estado === 'baja' ? ` · ${p.estado === 'baja' ? 'Baja' : 'Suspendido'}` : ''}
+                  {rolesDe(db, p).map((et) => <span key={et} className="chip aprobado rol-chip">{et}</span>)}</p>
               </div>
               <div className="fila-der">
                 {p.condicion === 'exenta' ? <p className="fila-sub">Exento</p>
@@ -250,6 +257,19 @@ export function Ficha({ personaId, onCerrar }) {
       setError(''); setMsj(`Cobro registrado. Recibo N.º ${pago.recibo}; el hermano recibe el aviso.`); setMonto('');
     } catch (err) { setError(err.message); }
   };
+  const [confirmar, setConfirmar] = useState(null);
+  const cambiarRol = async (rol, dar) => {
+    if (confirmar !== rol) { setConfirmar(rol); setMsj(''); setError(''); return; }
+    setConfirmar(null);
+    if (!dar && rol === 'admin' && p.userId === db.userId
+      && !db.roles.some((r) => r.rol === 'admin' && r.userId !== db.userId && rolActivo(db, r.userId, 'admin'))) {
+      return setError('Sos el único administrador: antes de quitarte el rol, dáselo a otro hermano.');
+    }
+    try {
+      await hacer(dar ? 'darRol' : 'quitarRol', p.userId, rol);
+      setError(''); setMsj(dar ? 'Acceso dado. Lo ve la próxima vez que abra la app.' : 'Acceso quitado. Queda registrado hasta ayer.');
+    } catch (err) { setError(err.message); }
+  };
   const registrarIniciacion = async () => {
     try { await hacer('iniciar', personaId); setError(''); setMsj('Iniciación registrada: ya figura como Aprendiz y paga cápita desde el mes que viene.'); }
     catch (err) { setError(err.message); }
@@ -263,7 +283,8 @@ export function Ficha({ personaId, onCerrar }) {
   return (
     <Dialogo titulo={nombreCorto(p)} onCerrar={onCerrar}>
       <p className="sub">{GRADOS[p.grado]} · {p.estado === 'activo' ? 'Activo' : p.estado.charAt(0).toUpperCase() + p.estado.slice(1)}
-        {p.motivoEstado ? ` (${p.motivoEstado}, desde ${fecha(p.estadoDesde)})` : ''}{p.nota ? ` · ${p.nota}` : ''}</p>
+        {p.motivoEstado ? ` (${p.motivoEstado}, desde ${fecha(p.estadoDesde)})` : ''}{p.nota ? ` · ${p.nota}` : ''}
+        {p.estado !== 'candidato' && (p.userId ? ' · Usa la app' : ' · Todavía no entró a la app')}</p>
       <div className="cifras dos">
         <div><p className="cifra-et">Debe hoy</p><p className={`cifra-val ${e.deudaHoy ? 'debe' : ''}`}>{pesos(e.deudaHoy)}</p></div>
         <div><p className="cifra-et">{e.derechosPesos ? 'Derechos pendientes' : 'A favor'}</p>
@@ -279,6 +300,31 @@ export function Ficha({ personaId, onCerrar }) {
           <button className="btn" type="submit">Registrar</button>
         </div>
       </form>
+      {db.esAdmin && p.estado !== 'candidato' && (
+        <div className="mini">
+          <h3>Accesos en la app</h3>
+          {!p.userId ? (
+            <p className="fila-sub">Todavía no entró a la app. Los accesos se le dan después de su primer ingreso.</p>
+          ) : (
+            <ul className="accesos">
+              {ROLES_APP.map(([rol, et, desc]) => {
+                const activo = rolActivo(db, p.userId, rol);
+                return (
+                  <li key={rol}>
+                    <div>
+                      <p className="fila-titulo">{et}</p>
+                      <p className="fila-sub">{confirmar === rol ? (activo ? '¿Seguro que se lo quitás?' : `¿Seguro? ${desc}`) : activo ? `Desde el ${fecha(activo.desde)}` : desc}</p>
+                    </div>
+                    <button className={`btn ${activo ? 'secundario' : ''}`} onClick={() => cambiarRol(rol, !activo)}>
+                      {confirmar === rol ? 'Confirmar' : activo ? 'Quitar' : 'Dar'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       {p.estado === 'candidato' && (
         <div className="mini">
           <h3>Iniciación</h3>

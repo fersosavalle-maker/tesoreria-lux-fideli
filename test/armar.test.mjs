@@ -25,6 +25,9 @@ test('arma la base desde las filas de Supabase', () => {
   const db = armarBase(filas, U, '2026-12-05');
   assert.equal(db.rol, 'tesorero');
   assert.equal(db.yo, 'p1');
+  assert.equal(db.esAdmin, true);
+  assert.equal(db.personas[0].userId, U);
+  assert.equal(db.roles.length, 2);
   assert.deepEqual(db.valores.map((v) => v[0]), ['2026-08', '2026-11']);
   assert.equal(db.pagos[0].recibo, 7);
   const e = estadoCuenta(db, 'p1');
@@ -54,4 +57,15 @@ test('generar las cápitas del mes en la demo aplica los saldos a favor', () => 
   assert.equal(generarCapitas(db, '2026-12'), 0);
   assert.equal(estadoCuenta(db, torres).saldoAFavor, 0);
   assert.equal(estadoCuenta(db, torres).capitasAdeudadas, 0);
+});
+
+test('dar y quitar accesos en la demo', async () => {
+  const { darRol, quitarRol, rolActivo } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const p = db.personas.find((x) => x.userId);
+  darRol(db, p.userId, 'revisor');
+  assert.ok(rolActivo(db, p.userId, 'revisor'));
+  quitarRol(db, p.userId, 'revisor');
+  assert.equal(rolActivo(db, p.userId, 'revisor'), undefined);
+  assert.equal(db.roles.length, 1); // queda en el historial
 });

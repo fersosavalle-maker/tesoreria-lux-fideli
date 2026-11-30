@@ -294,6 +294,21 @@ test('el traspaso se carga solo desde la consola: entra aprobado, se imputa y no
     /consola/);
 });
 
+test('solo el administrador da accesos, y al quitarlos se cortan sin borrar el historial', async () => {
+  const db = await nuevaBase();
+  // el tesorero sin rol de administrador no puede dar accesos
+  await assert.rejects(
+    como(db, U.tes, `insert into public.roles (user_id, rol) values ($1, 'revisor')`, [U.a]), /row-level security/);
+  await db.query(`insert into public.roles (user_id, rol, desde) values ($1, 'admin', '2026-01-01')`, [U.tes]);
+  await como(db, U.tes, `insert into public.roles (user_id, rol) values ($1, 'revisor')`, [U.a]);
+  assert.equal((await como(db, U.a, 'select * from public.personas')).rows.length, 6); // ahora ve a todos
+  // quitar = cerrar el rol con fecha de ayer
+  await como(db, U.tes, `update public.roles set hasta = current_date - 1 where user_id = $1 and rol = 'revisor'`, [U.a]);
+  assert.equal((await como(db, U.a, 'select * from public.personas')).rows.length, 1); // vuelve a ver solo lo suyo
+  assert.equal((await como(db, U.tes, `select * from public.roles where user_id = $1`, [U.a])).rows.length, 1); // el historial queda
+  await assert.rejects(como(db, U.tes, `delete from public.roles where user_id = $1`, [U.a]), /permission denied/);
+});
+
 test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {
   const db = await nuevaBase();
   const id = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-03', 'Flores', 5000) returning id`)).rows[0].id;

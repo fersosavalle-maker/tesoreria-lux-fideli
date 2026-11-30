@@ -88,6 +88,22 @@ export const acciones = {
     return unaFila(cliente.from('personas').update({ estado: 'activo', grado: 1, inicio_obligacion: siguiente, estado_desde: null })
       .eq('id', personaId).eq('estado', 'candidato').select('id'));
   },
+  async darRol(userId, rol) {
+    const hoy = hoyArgentina();
+    const hoyMismo = await leer(cliente.from('roles').select('user_id').eq('user_id', userId).eq('rol', rol).eq('desde', hoy));
+    if (hoyMismo.length) {
+      return unaFila(cliente.from('roles').update({ hasta: null }).eq('user_id', userId).eq('rol', rol).eq('desde', hoy).select('user_id'));
+    }
+    return unaFila(cliente.from('roles').insert({ user_id: userId, rol, desde: hoy }).select('user_id'));
+  },
+  async quitarRol(userId, rol) {
+    const d = new Date(`${hoyArgentina()}T12:00:00`);
+    d.setDate(d.getDate() - 1);
+    const ayer = d.toISOString().slice(0, 10);
+    const hoy = hoyArgentina();
+    return unaFila(cliente.from('roles').update({ hasta: ayer }).eq('user_id', userId).eq('rol', rol)
+      .or(`hasta.is.null,hasta.gte.${hoy}`).select('user_id'));
+  },
   async generarCapitas(periodo) {
     return leer(cliente.rpc('generar_capitas', { p_periodo: `${periodo}-01` }));
   },

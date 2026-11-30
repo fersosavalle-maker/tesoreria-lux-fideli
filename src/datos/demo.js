@@ -156,6 +156,18 @@ export function generarCapitas(db, periodo) {
   return n;
 }
 
+export function rolActivo(db, userId, rol) {
+  return (db.roles || []).find((r) => r.userId === userId && r.rol === rol && r.desde <= db.hoy && (!r.hasta || r.hasta >= db.hoy));
+}
+
+export function darRol(db, userId, rol) {
+  if (!rolActivo(db, userId, rol)) db.roles.push({ userId, rol, desde: db.hoy, hasta: null });
+}
+
+export function quitarRol(db, userId, rol) {
+  for (const r of db.roles) if (r.userId === userId && r.rol === rol && (!r.hasta || r.hasta >= db.hoy)) r.hasta = '2000-01-01';
+}
+
 // Candidato iniciado: pasa a Aprendiz y paga cápita desde el mes siguiente
 export function iniciar(db, personaId) {
   const p = db.personas.find((x) => x.id === personaId);
@@ -217,11 +229,11 @@ export function crearDemo() {
   secuencia = 0;
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
-    valores: VALORES, hoy: HOY, rol: 'tesorero' };
+    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [] };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');
-    db.personas.push({ id, apellido, nombres, grado, estado: op.estado || 'activo',
+    db.personas.push({ id, userId: i % 4 === 1 ? null : `u-${id}`, apellido, nombres, grado, estado: op.estado || 'activo',
       condicion: op.condicion || 'plena', nota: op.nota || '', motivoEstado: op.motivo || '',
       estadoDesde: op.estado ? '2026-09-01' : '' });
     if (op.yo) db.yo = id;
