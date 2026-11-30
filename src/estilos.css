@@ -209,3 +209,11 @@ fieldset{border:0;margin:0;padding:0;display:grid;gap:8px}
 .dias input{flex:0 0 64px;text-align:center}
 .dias span{flex:0 0 auto;color:var(--mute)}
 .mini .et{font-weight:600;font-size:15px;margin:6px 0 -4px}
+.avisos{display:grid;gap:10px;margin-top:20px}
+.aviso{border-left:4px solid var(--azul);background:var(--sup);border-radius:0 12px 12px 0;padding:12px 14px;font-size:15px}
+.aviso.recordatorio,.aviso.pago_rechazado{border-left-color:var(--rojo)}
+.aviso-titulo{font-weight:600;display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
+.aviso-titulo span{font-weight:400;font-size:13px;color:var(--mute);white-space:nowrap}
+.valores{list-style:none;margin:0;padding:0}
+.valores li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--linea);font-size:15px}
+.valores li:first-child strong{color:var(--azul)}

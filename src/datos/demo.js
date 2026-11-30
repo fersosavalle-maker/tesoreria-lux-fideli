@@ -121,6 +121,11 @@ export function aprobar(db, pagoId) {
   pago.estado = 'aprobado';
   pago.recibo = ++db.ultimoRecibo;
   imputar(db, pago.personaId, pago.fecha);
+  if (db.avisos && db.yo) {
+    const [a, m, d] = pago.fecha.split('-');
+    avisar(db, pago.personaId, 'pago_aprobado', 'Pago aprobado',
+      `Tu pago de $${pago.monto.toLocaleString('es-AR')} del ${d}/${m}/${a} fue aprobado. Recibo N.º 0001-${String(pago.recibo).padStart(8, '0')}: lo ves en «Mis pagos».`);
+  }
   return pago;
 }
 
@@ -129,6 +134,9 @@ export function rechazar(db, pagoId, motivo) {
   const pago = pagoDe(db, pagoId);
   pago.estado = 'rechazado';
   pago.motivo = motivo.trim();
+  const [a, m, d] = pago.fecha.split('-');
+  avisar(db, pago.personaId, 'pago_rechazado', 'Pago rechazado',
+    `Tu pago de $${pago.monto.toLocaleString('es-AR')} del ${d}/${m}/${a} fue rechazado: ${pago.motivo}. Podés volver a informarlo desde la app.`);
 }
 
 export function cobrarEfectivo(db, personaId, monto, fechaIso = db.hoy) {
@@ -166,6 +174,21 @@ export function darRol(db, userId, rol) {
 
 export function quitarRol(db, userId, rol) {
   for (const r of db.roles) if (r.userId === userId && r.rol === rol && (!r.hasta || r.hasta >= db.hoy)) r.hasta = '2000-01-01';
+}
+
+function avisar(db, personaId, tipo, titulo, texto) {
+  db.avisos.push({ id: nuevoId('av'), personaId, tipo, titulo, texto, creado: `${db.hoy}T12:00:00Z`, mailEstado: 'enviado' });
+}
+
+export function guardarValor(db, { periodo, monto }) {
+  db.valores = [...db.valores.filter(([d]) => d !== periodo), [periodo, Math.round(monto)]].sort((a, b) => a[0].localeCompare(b[0]));
+  const [a, m] = periodo.split('-');
+  const mes = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][Number(m) - 1];
+  for (const p of db.personas) {
+    if (p.estado === 'activo' && p.condicion !== 'exenta') {
+      avisar(db, p.id, 'valor_nuevo', 'Nuevo valor de la cápita', `Desde ${mes} de ${a} la cápita pasa a $${Math.round(monto).toLocaleString('es-AR')}.`);
+    }
+  }
 }
 
 export function guardarAjustes(db, a) {
@@ -233,10 +256,11 @@ export function crearDemo() {
   secuencia = 0;
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
-    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [],
-    ajustes: { diaDesde: 1, diaHasta: 10, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
+    valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [],
+    ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
-      efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '' } };
+      efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',
+      avisosMail: 'usuarios', tieneAvisos: true } };
 
   HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
     const id = nuevoId('pe');
@@ -283,6 +307,13 @@ export function crearDemo() {
     registrarMovimiento(db, { tipo: 'deposito', fecha: `${per(m)}-20`, concepto: 'Depósito del tesorero',
       monto: Math.floor(cobrado / 50000) * 50000 });
   }
+  db.avisos = []; // los pagos de ejemplo no avisan; quedan dos avisos de muestra
+  db.avisos.push({ id: nuevoId('av'), personaId: db.yo, tipo: 'capita_mes', titulo: 'Cápita de noviembre',
+    texto: 'Ya corre la cápita de noviembre: $45.000. Se paga del 1 al 5 de noviembre. Tu deuda se cuenta en cápitas: si te atrasás, cada una se paga al valor del día en que la pagues.',
+    creado: '2026-11-01T12:00:00Z', mailEstado: 'enviado' });
+  db.avisos.push({ id: nuevoId('av'), personaId: db.yo, tipo: 'recordatorio', titulo: 'Cápitas pendientes',
+    texto: 'Tenés 1 cápita pendiente: $45.000 al valor de hoy. Si ya pagaste, informá el pago en la app con el comprobante.',
+    creado: '2026-11-06T12:00:00Z', mailEstado: 'enviado' });
   registrarGasto(db, { concepto: 'Flores para la tenida de aniversario', monto: 12000, fecha: '2026-06-22' });
   registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
   registrarGasto(db, { concepto: 'Artículos de librería', monto: 8500, fecha: '2026-11-26' });

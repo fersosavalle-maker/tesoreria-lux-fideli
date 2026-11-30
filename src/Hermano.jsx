@@ -47,6 +47,26 @@ export function ComoPagar({ db, compacto = false }) {
   );
 }
 
+function Avisos({ db }) {
+  // Se ven los avisos del mes en curso y los de los últimos 15 días (lo que sea más largo).
+  const quince = new Date(Date.parse(`${db.hoy}T00:00:00Z`) - 15 * 864e5).toISOString();
+  const mes = `${db.hoy.slice(0, 7)}-01T00:00:00.000Z`;
+  const limite = mes < quince ? mes : quince;
+  const mios = (db.avisos || []).filter((a) => a.personaId === db.yo && a.creado >= limite)
+    .sort((a, b) => b.creado.localeCompare(a.creado)).slice(0, 3);
+  if (!mios.length) return null;
+  return (
+    <section className="avisos" aria-label="Avisos">
+      {mios.map((a) => (
+        <article key={a.id} className={`aviso ${a.tipo}`}>
+          <p className="aviso-titulo">{a.titulo} <span>{fecha(a.creado)}</span></p>
+          <p>{a.texto}</p>
+        </article>
+      ))}
+    </section>
+  );
+}
+
 export function Inicio() {
   const db = useBase();
   const yo = db.personas.find((p) => p.id === db.yo);
@@ -80,6 +100,7 @@ export function Inicio() {
         )}
         <button className="btn claro" onClick={() => ir('pagar')}>Informar un pago</button>
       </section>
+      <Avisos db={db} />
       <section className="bloque">
         <h2>Tus cápitas de {db.hoy.slice(0, 4)}</h2>
         <GrillaAnio db={db} personaId={yo.id} />

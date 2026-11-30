@@ -53,6 +53,7 @@ async function nuevaBase() {
     .sort();
   for (const f of migraciones) await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
   await db.exec(SEED);
+  await db.exec('delete from public.avisos'); // los valores de prueba disparan avisos de valor nuevo
   return db;
 }
 
@@ -317,6 +318,62 @@ test('los datos para pagar los ve cualquier hermano y solo los cambia el tesorer
   const r = await como(db, U.a, `update public.ajustes set alias = 'otro'`);
   assert.equal(r.affectedRows, 0);
   await assert.rejects(como(db, U.tes, `update public.ajustes set dia_desde = 20, dia_hasta = 5`), /check/);
+});
+
+test('avisos: pago aprobado o rechazado, solo para su dueño; el traspaso no avisa', async () => {
+  const db = await nuevaBase();
+  const p1 = await informar(db, U.a, P.a, 45000, '2026-11-28');
+  await resolver(db, U.tes, p1, 'aprobado');
+  const p2 = await informar(db, U.b, P.b, 45000);
+  await resolver(db, U.tes, p2, 'rechazado', 'No se lee el comprobante');
+  await db.query(`insert into public.pagos (persona_id, fecha, monto, medio) values ($1, '2026-10-10', 40000, 'traspaso')`, [P.b]);
+  const deA = (await como(db, U.a, 'select tipo, texto from public.avisos')).rows;
+  assert.equal(deA.length, 1);
+  assert.match(deA[0].texto, /Tu pago de \$45\.000 del 28\/11\/2026 fue aprobado\. Recibo N\.º 0001-00000001/);
+  const deB = (await como(db, U.b, 'select tipo, texto from public.avisos')).rows;
+  assert.deepEqual(deB.map((x) => x.tipo), ['pago_rechazado']);
+  assert.match(deB[0].texto, /No se lee el comprobante/);
+  assert.equal((await como(db, U.tes, 'select * from public.avisos')).rows.length, 2);
+});
+
+test('avisos del calendario y del valor nuevo, sin repetirse', async () => {
+  const db = await nuevaBase();
+  await db.query(`update public.ajustes set dia_hasta = 5`);
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, monto) values ('2027-01-01', 50000)`);
+  const valor = (await db.query(`select texto from public.avisos where tipo = 'valor_nuevo'`)).rows;
+  assert.equal(valor.length, 4); // los cuatro que pagan
+  assert.equal(valor[0].texto, 'Desde enero de 2027 la cápita pasa a $50.000.');
+  assert.equal((await db.query(`select public.avisos_del_dia('2026-12-01') as n`)).rows[0].n, 4);
+  assert.equal((await db.query(`select public.avisos_del_dia('2026-12-01') as n`)).rows[0].n, 0); // no se repite
+  assert.match((await db.query(`select texto from public.avisos where tipo = 'capita_mes' limit 1`)).rows[0].texto,
+    /Ya corre la cápita de diciembre: \$45\.000\. Se paga del 1 al 5 de diciembre/);
+  assert.equal((await db.query(`select public.avisos_del_dia('2026-12-03') as n`)).rows[0].n, 0);
+  // el 6 recuerda a quien debe: A (1), B (2), el tesorero (1), el candidato tiene derechos pero no es activo
+  const n = (await db.query(`select public.avisos_del_dia('2026-12-06') as n`)).rows[0].n;
+  assert.equal(n, 3);
+  assert.match((await db.query(`select texto from public.avisos a join public.personas p on p.id = a.persona_id where tipo = 'recordatorio' and p.legajo = 4`)).rows[0].texto,
+    /Tenés 2 cápitas pendientes: \$90\.000 al valor de hoy/);
+  await assert.rejects(como(db, U.tes, `select public.avisos_del_dia('2026-12-01')`), /permission denied/);
+});
+
+test('envío por mail: lote, solo a quienes usan la app, y reintentos', async () => {
+  const db = await nuevaBase();
+  await db.query(`select public.avisos_del_dia('2026-12-01')`);
+  // los cuatro tienen usuario; el exento no recibe cápita. Todos con mail.
+  let lote = (await db.query(`select * from public.avisos_tomar_lote(10)`)).rows;
+  assert.equal(lote.length, 4);
+  assert.equal((await db.query(`select count(*)::int as n from public.avisos_tomar_lote(10)`)).rows[0].n, 0); // ya están tomados
+  await db.query(`select public.avisos_marcar($1, true)`, [lote[0].r_id]);
+  await db.query(`select public.avisos_marcar($1, false, 'timeout')`, [lote[1].r_id]);
+  const estados = (await db.query(`select mail_estado, count(*)::int as n from public.avisos group by 1 order by 1`)).rows;
+  assert.deepEqual(estados, [{ mail_estado: 'enviado', n: 1 }, { mail_estado: 'enviando', n: 2 }, { mail_estado: 'pendiente', n: 1 }]);
+  // sin usuario de la app: queda omitido mientras el ajuste sea "usuarios"
+  await db.query(`update public.personas set user_id = null where id = $1`, [P.b]);
+  await db.query(`insert into public.avisos (persona_id, tipo, titulo, texto) values ($1, 'prueba', 'x', 'y')`, [P.b]);
+  lote = (await db.query(`select * from public.avisos_tomar_lote(10)`)).rows;
+  assert.equal(lote.length, 1); // el reintento del que falló
+  assert.equal((await db.query(`select mail_estado from public.avisos where tipo = 'prueba'`)).rows[0].mail_estado, 'omitido');
+  await assert.rejects(como(db, U.tes, `select * from public.avisos_tomar_lote(10)`), /permission denied/);
 });
 
 test('los movimientos de tesorería no se editan: se anulan con motivo', async () => {

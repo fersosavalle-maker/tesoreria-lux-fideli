@@ -48,6 +48,7 @@ const DEMO = {
   iniciar: (personaId) => demo.iniciar(estado.db, personaId),
   darRol: (userId, rol) => demo.darRol(estado.db, userId, rol),
   guardarAjustes: (a) => demo.guardarAjustes(estado.db, a),
+  guardarValor: (a) => demo.guardarValor(estado.db, a),
   quitarRol: (userId, rol) => demo.quitarRol(estado.db, userId, rol),
   registrarMovimiento: (a) => demo.registrarMovimiento(estado.db, a),
   registrarGasto: (a) => demo.registrarGasto(estado.db, a),

@@ -45,7 +45,10 @@ export async function cargar() {
   }
   // los datos para pagar no frenan la carga si la tabla todavía no existe
   const ajustes = await cliente.from('ajustes').select('*').then((r) => (r.error ? [] : r.data));
-  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes },
+  const desde = new Date(Date.now() - 60 * 864e5).toISOString();
+  const avisos = await cliente.from('avisos').select('*').gte('creado_en', desde).order('creado_en', { ascending: false })
+    .limit(500).then((r) => (r.error ? [] : r.data));
+  const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes, avisos },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -110,8 +113,12 @@ export const acciones = {
     return unaFila(cliente.from('ajustes').update({
       dia_desde: a.diaDesde, dia_hasta: a.diaHasta, billetera: a.billetera || null, titular: a.titular || null,
       alias: a.alias || null, cvu: a.cvu || null, efectivo: a.efectivo || null, nota: a.nota || null,
-      actualizado_en: new Date().toISOString(),
+      actualizado_en: new Date().toISOString(), ...(a.tieneAvisos ? { avisos_mail: a.avisosMail } : {}),
     }).eq('id', 1).select('id'));
+  },
+  async guardarValor({ periodo, monto }) {
+    return unaFila(cliente.from('valores_capita').upsert({ vigente_desde: `${periodo}-01`, monto }, { onConflict: 'vigente_desde' })
+      .select('vigente_desde'));
   },
   async generarCapitas(periodo) {
     return leer(cliente.rpc('generar_capitas', { p_periodo: `${periodo}-01` }));

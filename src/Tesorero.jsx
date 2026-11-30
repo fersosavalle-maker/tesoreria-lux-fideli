@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
 import { estadoCuenta, mesesDelAnio, posicion, rolActivo } from './datos/demo.js';
-import { MESES, capitas, fecha, pesos } from './datos/formato.js';
+import { MESES, capitas, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -51,6 +51,12 @@ export function Panel({ abrirFicha }) {
       <p className="sub">Tesorería · al {fecha(db.hoy)}</p>
       {db.sinApertura && db.rol === 'tesorero' && (
         <div className="llamado"><p>Antes de generar cápitas hay que cargar los saldos iniciales del traspaso.</p></div>
+      )}
+      {(db.avisos || []).some((a) => a.mailEstado === 'error') && (
+        <div className="llamado">
+          <p>{db.avisos.filter((a) => a.mailEstado === 'error').length} avisos no se pudieron mandar por mail. Revisá en Supabase
+            la función enviar-avisos y sus secretos de Gmail.</p>
+        </div>
       )}
       {db.rol === 'tesorero' && !db.ajustes?.alias && !db.ajustes?.cvu && (
         <div className="llamado">
@@ -358,6 +364,47 @@ export function Ficha({ personaId, onCerrar }) {
   );
 }
 
+function ValorCapita() {
+  const db = useBase();
+  const [a, m] = db.hoy.split('-').map(Number);
+  const proximo = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`;
+  const [periodo, setPeriodo] = useState(proximo);
+  const [monto, setMonto] = useState('');
+  const [error, setError] = useState('');
+  const [aviso, mostrar] = useAviso();
+  const guardar = async (ev) => {
+    ev.preventDefault();
+    const n = Math.round(Number(String(monto).replace(/\D/g, '')));
+    if (!/^\d{4}-\d{2}$/.test(periodo) || periodo < db.hoy.slice(0, 7)) return setError('Elegí este mes o uno que venga.');
+    if (!n) return setError('Indicá el valor nuevo de la cápita.');
+    try {
+      await hacer('guardarValor', { periodo, monto: n });
+      setError(''); setMonto('');
+      mostrar(`Guardado: desde ${periodoLargo(periodo)} la cápita vale ${pesos(n)}. Los hermanos reciben el aviso.`);
+    } catch (err) { setError(err.message); }
+  };
+  return (
+    <form className="mini" onSubmit={guardar}>
+      <h3>Valor de la cápita</h3>
+      <ul className="valores">
+        {[...db.valores].reverse().slice(0, 3).map(([d, v]) => (
+          <li key={d}><span>Desde {periodoLargo(d)}</span><strong>{pesos(v)}</strong></li>
+        ))}
+      </ul>
+      <div className="en-linea">
+        <input aria-label="Desde el mes" type="month" value={periodo} min={db.hoy.slice(0, 7)} onChange={(ev) => setPeriodo(ev.target.value)} />
+        <div className="campo-pesos"><span aria-hidden="true">$</span>
+          <input aria-label="Valor nuevo" inputMode="numeric" value={monto} onChange={(ev) => setMonto(ev.target.value)} />
+        </div>
+      </div>
+      <p className="ayuda">Al guardar, todos los que pagan reciben el aviso del valor nuevo.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn" type="submit">Guardar valor nuevo</button>
+      <Aviso texto={aviso} />
+    </form>
+  );
+}
+
 function DatosParaPagar() {
   const db = useBase();
   const a = db.ajustes;
@@ -399,6 +446,16 @@ function DatosParaPagar() {
       <textarea id="aj-efectivo" rows="2" value={f.efectivo} onChange={campo('efectivo')} />
       <label className="et" htmlFor="aj-nota">Aclaración para todos <span className="opcional">(opcional)</span></label>
       <textarea id="aj-nota" rows="2" value={f.nota} onChange={campo('nota')} />
+      {a.tieneAvisos && (
+        <>
+          <label className="et" htmlFor="aj-avisos">Avisos por mail</label>
+          <select id="aj-avisos" value={f.avisosMail} onChange={campo('avisosMail')}>
+            <option value="no">Apagados (los avisos se ven solo dentro de la app)</option>
+            <option value="usuarios">Solo a quienes ya usan la app</option>
+            <option value="todos">A todos los del padrón</option>
+          </select>
+        </>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="btn" type="submit">Guardar</button>
       <Aviso texto={aviso} />
@@ -468,6 +525,7 @@ export function Tesoro() {
           ))}
         </ul>
       </section>
+      {db.rol === 'tesorero' && <ValorCapita />}
       {db.rol === 'tesorero' && <DatosParaPagar />}
       <section className="bloque">
         <h2>Gastos del taller</h2>

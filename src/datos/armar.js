@@ -51,7 +51,12 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     ajustes: {
       diaDesde: aj.dia_desde ?? 1, diaHasta: aj.dia_hasta ?? 10, billetera: aj.billetera || '', titular: aj.titular || '',
       alias: aj.alias || '', cvu: aj.cvu || '', efectivo: aj.efectivo || '', nota: aj.nota || '',
+      avisosMail: aj.avisos_mail || 'usuarios', tieneAvisos: 'avisos_mail' in aj,
     },
+    avisos: (f.avisos || []).map((a) => ({
+      id: a.id, personaId: a.persona_id, tipo: a.tipo, titulo: a.titulo, texto: a.texto, creado: a.creado_en,
+      mailEstado: a.mail_estado, mailError: a.mail_error || '',
+    })),
     sinApertura: !apertura,
     apertura: apertura
       ? { fecha: apertura.fecha, enPoder: Number(apertura.en_poder_tesorero), saldoGT: Number(apertura.saldo_gt) }

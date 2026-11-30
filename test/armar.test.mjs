@@ -69,3 +69,12 @@ test('dar y quitar accesos en la demo', async () => {
   assert.equal(rolActivo(db, p.userId, 'revisor'), undefined);
   assert.equal(db.roles.length, 1); // queda en el historial
 });
+
+test('demo: avisos de muestra y aviso al aprobar', async () => {
+  const { aprobar } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  assert.equal(db.avisos.filter((a) => a.personaId === db.yo).length, 2);
+  const pend = db.pagos.find((p) => p.estado === 'pendiente');
+  aprobar(db, pend.id);
+  assert.equal(db.avisos.filter((a) => a.personaId === pend.personaId && a.tipo === 'pago_aprobado').length, 1);
+});
