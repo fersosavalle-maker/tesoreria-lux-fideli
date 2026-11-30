@@ -16,6 +16,7 @@ export function traducir(error) {
     return 'Ese mail no figura en el padrón de la logia. Si es un error, hablá con el tesorero.';
   if (/not authorized|Email address .* not authorized/i.test(m))
     return 'Todavía no se pueden mandar mails a esa dirección: falta configurar el correo de la app.';
+  if (/expired|invalid.*(token|otp)|token.*invalid/i.test(m)) return 'El código no es válido o ya venció. Pedí uno nuevo.';
   if (/rate limit|too many|security purposes/i.test(m)) return 'Se pidieron demasiados links. Esperá unos minutos y probá de nuevo.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'No hay conexión con la base. Revisá internet y probá de nuevo.';
   return m;
@@ -102,6 +103,13 @@ export async function pedirLink(email) {
   const { error } = await cliente.auth.signInWithOtp({
     email: email.trim().toLowerCase(),
     options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true },
+  });
+  if (error) throw new Error(traducir(error));
+}
+
+export async function verificarCodigo(email, codigo) {
+  const { error } = await cliente.auth.verifyOtp({
+    email: email.trim().toLowerCase(), token: codigo.replace(/\D/g, ''), type: 'email',
   });
   if (error) throw new Error(traducir(error));
 }

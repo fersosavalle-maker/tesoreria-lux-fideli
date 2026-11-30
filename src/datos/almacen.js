@@ -68,6 +68,7 @@ export function reiniciarDemo() {
 }
 
 export const pedirLink = (email) => real.pedirLink(email);
+export const verificarCodigo = (email, codigo) => real.verificarCodigo(email, codigo);
 export const salir = () => real.salir();
 export const reintentar = () => recargar();
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { iniciar, pedirLink, reiniciarDemo, reintentar, salir, useApp } from './datos/almacen.js';
+import { iniciar, pedirLink, reiniciarDemo, reintentar, salir, useApp, verificarCodigo } from './datos/almacen.js';
 import { Icono } from './Comunes.jsx';
 import { Inicio, Pagar, Pagos } from './Hermano.jsx';
 import { Ficha, Hermanos, Panel, Pendientes, Tesoro } from './Tesorero.jsx';
@@ -26,8 +26,16 @@ function Barra() {
 function Entrar() {
   const [email, setEmail] = useState('');
   const [enviado, setEnviado] = useState(false);
+  const [codigo, setCodigo] = useState('');
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  const verificar = async (ev) => {
+    ev.preventDefault();
+    if (codigo.replace(/\D/g, '').length < 6) return setError('Escribí los números del código que te llegó.');
+    setOcupado(true); setError('');
+    try { await verificarCodigo(email, codigo); }
+    catch (err) { setError(err.message); setOcupado(false); }
+  };
   const enviar = async (ev) => {
     ev.preventDefault();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return setError('Escribí tu mail completo.');
@@ -41,22 +49,29 @@ function Entrar() {
       <Barra />
       <main className="contenido">
         {enviado ? (
-          <section className="hecho">
+          <form className="formulario" onSubmit={verificar} noValidate>
             <h1>Revisá tu correo</h1>
-            <p>Te mandamos un link a <strong>{email.trim().toLowerCase()}</strong>. Abrilo desde este mismo celular o
-              computadora y entrás directo.</p>
-            <p className="sub">Si no llega en unos minutos, mirá en Spam. El link sirve una sola vez.</p>
-            <div className="acciones"><button className="btn secundario" onClick={() => setEnviado(false)}>Usar otro mail</button></div>
-          </section>
+            <p className="sub">Te mandamos un código a <strong>{email.trim().toLowerCase()}</strong>. Si no llega en unos
+              minutos, mirá en Spam.</p>
+            <label htmlFor="codigo">Código</label>
+            <input id="codigo" className="codigo" inputMode="numeric" autoComplete="one-time-code" maxLength={10}
+              value={codigo} onChange={(ev) => setCodigo(ev.target.value)} />
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="btn ancho" type="submit" disabled={ocupado}>{ocupado ? 'Entrando…' : 'Entrar'}</button>
+            <p className="ayuda">Si en el mail te llegó un link en lugar de un código, tocalo desde este mismo dispositivo.</p>
+            <div className="acciones">
+              <button type="button" className="btn secundario" onClick={() => { setEnviado(false); setCodigo(''); setError(''); }}>Usar otro mail</button>
+            </div>
+          </form>
         ) : (
           <form className="formulario" onSubmit={enviar} noValidate>
             <h1>Entrar</h1>
-            <p className="sub">Con el mail que figura en el padrón de la logia. No hace falta contraseña: te mandamos un link.</p>
+            <p className="sub">Con el mail que figura en el padrón de la logia. No hace falta contraseña: te mandamos un código.</p>
             <label htmlFor="email">Tu mail</label>
             <input id="email" type="email" inputMode="email" autoComplete="email" value={email}
               onChange={(ev) => setEmail(ev.target.value)} />
             {error && <p className="error" role="alert">{error}</p>}
-            <button className="btn ancho" type="submit" disabled={ocupado}>{ocupado ? 'Enviando…' : 'Mandame el link'}</button>
+            <button className="btn ancho" type="submit" disabled={ocupado}>{ocupado ? 'Enviando…' : 'Mandame el código'}</button>
           </form>
         )}
       </main>
