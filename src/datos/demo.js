@@ -1,0 +1,262 @@
+// Modo demostración: la misma lógica de cobro que la base de Supabase, en memoria y con datos inventados.
+// Cápita atrasada al valor vigente al pagar; derechos congelados a su valor; imputación a lo más antiguo.
+
+export const HOY = '2026-11-30';
+
+const VALORES = [['2026-01', 33000], ['2026-02', 36000], ['2026-05', 38000], ['2026-08', 40000], ['2026-11', 45000]];
+
+export function valorCapita(fechaIso = HOY) {
+  const p = fechaIso.slice(0, 7);
+  let v = null;
+  for (const [desde, monto] of VALORES) if (desde <= p) v = monto;
+  return v;
+}
+
+let secuencia = 0;
+const nuevoId = (pref) => `${pref}${++secuencia}`;
+const per = (m) => `2026-${String(m).padStart(2, '0')}`;
+
+// ---------- Reglas ----------
+
+const pagoDe = (db, id) => db.pagos.find((p) => p.id === id);
+
+export function pendienteDeCargo(db, cargo) {
+  const usadas = db.imputaciones
+    .filter((i) => i.cargoId === cargo.id && pagoDe(db, i.pagoId)?.estado === 'aprobado')
+    .reduce((s, i) => s + i.capitas, 0);
+  return Math.max(0, Math.round((cargo.capitas - usadas) * 1e6) / 1e6);
+}
+
+function restoDePago(db, pago) {
+  return pago.monto - db.imputaciones.filter((i) => i.pagoId === pago.id).reduce((s, i) => s + i.monto, 0);
+}
+
+export function imputar(db, personaId, fechaIso) {
+  const pagos = db.pagos
+    .filter((p) => p.personaId === personaId && p.estado === 'aprobado')
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.orden - b.orden);
+  for (const pago of pagos) {
+    let resto = restoDePago(db, pago);
+    if (resto <= 0) continue;
+    const cargos = db.cargos
+      .filter((c) => c.personaId === personaId && !c.anulado && pendienteDeCargo(db, c) > 1e-6)
+      .sort((a, b) => (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
+    for (const cargo of cargos) {
+      if (resto <= 0) break;
+      const valor = cargo.valorCongelado || valorCapita(fechaIso);
+      const pendientePesos = Math.round(pendienteDeCargo(db, cargo) * valor);
+      if (pendientePesos <= 0) continue;
+      const monto = Math.min(resto, pendientePesos);
+      db.imputaciones.push({ pagoId: pago.id, cargoId: cargo.id, monto, valor,
+        capitas: Math.round((monto / valor) * 1e6) / 1e6 });
+      resto -= monto;
+    }
+  }
+}
+
+export function estadoCuenta(db, personaId) {
+  const cargos = db.cargos.filter((c) => c.personaId === personaId && !c.anulado);
+  let capitasAdeudadas = 0;
+  let congelados = 0;
+  for (const c of cargos) {
+    const p = pendienteDeCargo(db, c);
+    if (c.valorCongelado) congelados += Math.round(p * c.valorCongelado);
+    else capitasAdeudadas += p;
+  }
+  const saldoAFavor = db.pagos
+    .filter((p) => p.personaId === personaId && p.estado === 'aprobado')
+    .reduce((s, p) => s + restoDePago(db, p), 0);
+  const enRevision = db.pagos.filter((p) => p.personaId === personaId && p.estado === 'pendiente');
+  return {
+    capitasAdeudadas: Math.round(capitasAdeudadas * 100) / 100,
+    derechosPesos: congelados,
+    deudaHoy: Math.round(capitasAdeudadas * valorCapita()) + congelados,
+    saldoAFavor,
+    enRevision,
+  };
+}
+
+// Estado de cada mes del año para la grilla: pagada, revision, debe, futura o nocorre
+export function mesesDelAnio(db, personaId, anio = '2026') {
+  const persona = db.personas.find((p) => p.id === personaId);
+  const ec = estadoCuenta(db, personaId);
+  let enRevisionPesos = ec.enRevision.reduce((s, p) => s + p.monto, 0);
+  let adelantadas = Math.floor(ec.saldoAFavor / valorCapita());
+  const hoy = HOY.slice(0, 7);
+  return Array.from({ length: 12 }, (_, i) => {
+    const periodo = `${anio}-${String(i + 1).padStart(2, '0')}`;
+    const cargo = db.cargos.find((c) => c.personaId === personaId && c.periodo === periodo && !c.anulado);
+    if (cargo) {
+      const p = pendienteDeCargo(db, cargo);
+      if (p <= 1e-6) return { periodo, estado: 'pagada' };
+      if (enRevisionPesos >= p * valorCapita() - 1) {
+        enRevisionPesos -= p * valorCapita();
+        return { periodo, estado: 'revision' };
+      }
+      return { periodo, estado: 'debe' };
+    }
+    if (periodo > hoy && persona?.estado === 'activo' && persona.condicion !== 'exenta') {
+      if (adelantadas > 0) { adelantadas -= 1; return { periodo, estado: 'pagada' }; }
+      return { periodo, estado: 'futura' };
+    }
+    return { periodo, estado: 'nocorre' };
+  });
+}
+
+// ---------- Acciones ----------
+
+export function informarPago(db, { personaId, monto, fecha, medio, nroOperacion, titular, comprobante, cargadoPor }) {
+  const pago = { id: nuevoId('pg'), orden: secuencia, personaId, monto: Math.round(monto), fecha, medio,
+    nroOperacion: nroOperacion || '', titular: titular || '', comprobante: comprobante || null,
+    estado: 'pendiente', motivo: '', recibo: null, cargadoPor: cargadoPor || personaId };
+  db.pagos.push(pago);
+  return pago;
+}
+
+export function aprobar(db, pagoId) {
+  const pago = pagoDe(db, pagoId);
+  if (!pago || pago.estado !== 'pendiente') throw new Error('El pago ya fue resuelto');
+  pago.estado = 'aprobado';
+  pago.recibo = ++db.ultimoRecibo;
+  imputar(db, pago.personaId, pago.fecha);
+  return pago;
+}
+
+export function rechazar(db, pagoId, motivo) {
+  if (!motivo?.trim()) throw new Error('Rechazar un pago requiere un motivo');
+  const pago = pagoDe(db, pagoId);
+  pago.estado = 'rechazado';
+  pago.motivo = motivo.trim();
+}
+
+export function cobrarEfectivo(db, personaId, monto, fechaIso = HOY) {
+  const pago = informarPago(db, { personaId, monto, fecha: fechaIso, medio: 'efectivo', cargadoPor: 'tesorero' });
+  return aprobar(db, pago.id);
+}
+
+export function cambiarEstado(db, personaId, estado, motivo) {
+  if (estado !== 'activo' && !motivo?.trim()) throw new Error('Suspender o dar de baja requiere un motivo');
+  const p = db.personas.find((x) => x.id === personaId);
+  p.estado = estado;
+  p.motivoEstado = motivo?.trim() || '';
+  p.estadoDesde = HOY;
+}
+
+export function registrarMovimiento(db, { tipo, concepto, monto, fecha }) {
+  db.movimientos.push({ id: nuevoId('mv'), tipo, concepto, monto: Math.round(monto), fecha });
+}
+
+export function registrarGasto(db, { concepto, monto, fecha }) {
+  db.gastos.push({ id: nuevoId('gs'), concepto, monto: Math.round(monto), fecha });
+}
+
+export function posicion(db) {
+  const desde = db.apertura.fecha;
+  const suma = (arr) => arr.reduce((s, x) => s + x.monto, 0);
+  const cobrado = suma(db.pagos.filter((p) => p.estado === 'aprobado' && p.fecha >= desde));
+  const depositado = suma(db.movimientos.filter((m) => m.tipo === 'deposito' && m.fecha >= desde));
+  const debitado = suma(db.movimientos.filter((m) => m.tipo === 'debito' && m.fecha >= desde));
+  const gastos = suma(db.gastos.filter((g) => g.fecha >= desde));
+  return {
+    cobrado, depositado, gastos,
+    enPoder: db.apertura.enPoder + cobrado - depositado - gastos,
+    saldoGT: db.apertura.saldoGT + depositado - debitado,
+  };
+}
+
+// ---------- Datos de ejemplo (personas inventadas) ----------
+
+const HERMANOS = [
+  ['ACOSTA', 'Ramiro', 3], ['AGUIRRE', 'Raúl', 3, { condicion: 'exenta', nota: 'Miembro Libre' }],
+  ['BENÍTEZ', 'Hernán', 3], ['CABRERA', 'Luciano', 1], ['DOMÍNGUEZ', 'Martín', 3],
+  ['ESPÓSITO', 'Gabriel', 3], ['FARÍAS', 'Nicolás', 1], ['GIMÉNEZ', 'Pablo', 3], ['HERRERA', 'Diego', 2],
+  ['IBARRA', 'Sergio', 3], ['JUÁREZ', 'Andrés', 1], ['LEDESMA', 'Marcos', 3, { debe: [9, 10, 11] }],
+  ['MOLINA', 'Federico', 3], ['NAVARRO', 'Esteban', 2, { debe: [10, 11] }],
+  ['ORTIZ', 'Gustavo', 3, { revision: { monto: 45000, fecha: '2026-11-27', medio: 'transferencia', op: '88412097' } }],
+  ['PEREYRA', 'Julián', 1, { debe: [11], yo: true }],
+  ['QUIROGA', 'Alejandro', 1, { revision: { monto: 45000, fecha: '2026-11-28', medio: 'billetera', op: '5530712', titular: 'Laura Quiroga' } }],
+  ['ROMERO', 'Daniel', 3], ['SUÁREZ', 'Ignacio', 3], ['TORRES', 'Matías', 3, { adelanta: 1 }],
+  ['VEGA', 'Leandro', 3], ['VILLALBA', 'Oscar', 3, { estado: 'suspendido', hasta: 8, debe: [7, 8], motivo: 'Inasistencia' }],
+  ['ZALAZAR', 'Hugo', 3, { condicion: 'exenta', nota: 'Miembro de Honor' }],
+];
+
+function comprobanteDeEjemplo(nombre) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400">
+<rect width="300" height="400" fill="#eef1f7"/><rect x="30" y="40" width="240" height="320" rx="10" fill="#fff" stroke="#c9d2e3"/>
+<rect x="56" y="76" width="120" height="12" rx="6" fill="#c9d2e3"/><rect x="56" y="106" width="188" height="10" rx="5" fill="#e1e6ef"/>
+<rect x="56" y="126" width="160" height="10" rx="5" fill="#e1e6ef"/><rect x="56" y="170" width="188" height="44" rx="8" fill="#e1e6ef"/>
+<rect x="56" y="236" width="140" height="10" rx="5" fill="#e1e6ef"/><rect x="56" y="256" width="170" height="10" rx="5" fill="#e1e6ef"/>
+<text x="150" y="330" font-family="sans-serif" font-size="15" text-anchor="middle" fill="#6b7489">${nombre}</text></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+export function crearDemo() {
+  secuencia = 0;
+  const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
+    ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null };
+
+  HERMANOS.forEach(([apellido, nombres, grado, op = {}], i) => {
+    const id = nuevoId('pe');
+    db.personas.push({ id, apellido, nombres, grado, estado: op.estado || 'activo',
+      condicion: op.condicion || 'plena', nota: op.nota || '', motivoEstado: op.motivo || '',
+      estadoDesde: op.estado ? '2026-09-01' : '' });
+    if (op.yo) db.yo = id;
+    if (op.condicion === 'exenta') return;
+    const ultimo = op.hasta || 11;
+    for (let m = 1; m <= ultimo; m++) {
+      db.cargos.push({ id: nuevoId('cg'), personaId: id, periodo: per(m), concepto: 'capita', capitas: 1, creado: per(m) });
+      if ((op.debe || []).includes(m) || (op.revision && m === 11)) continue;
+      const f = `${per(m)}-${String(3 + (i % 9)).padStart(2, '0')}`;
+      const pago = informarPago(db, { personaId: id, monto: valorCapita(f), fecha: f,
+        medio: i % 3 ? 'transferencia' : 'billetera', nroOperacion: String(4100000 + i * 97 + m) });
+      aprobar(db, pago.id);
+    }
+    if (op.adelanta) {
+      const pago = informarPago(db, { personaId: id, monto: 45000 * op.adelanta, fecha: '2026-11-20', medio: 'transferencia' });
+      aprobar(db, pago.id);
+    }
+    if (op.revision) {
+      const r = op.revision;
+      informarPago(db, { personaId: id, monto: r.monto, fecha: r.fecha, medio: r.medio, nroOperacion: r.op,
+        titular: r.titular, comprobante: comprobanteDeEjemplo(`comprobante-${apellido.toLowerCase()}.jpg`) });
+    }
+  });
+
+  // Candidato con la iniciación a mitad de pago: 10 cápitas congeladas a $40.000
+  const cand = nuevoId('pe');
+  db.personas.push({ id: cand, apellido: 'CORREA', nombres: 'Bruno', grado: 0, estado: 'candidato',
+    condicion: 'plena', nota: 'Iniciación', motivoEstado: '', estadoDesde: '' });
+  db.cargos.push({ id: nuevoId('cg'), personaId: cand, periodo: null, concepto: 'iniciacion', capitas: 10,
+    valorCongelado: 40000, creado: '2026-10-15' });
+  aprobar(db, informarPago(db, { personaId: cand, monto: 200000, fecha: '2026-10-15', medio: 'efectivo' }).id);
+
+  // Cuenta corriente en la Gran Tesorería: débitos del día 10 y depósitos del 20
+  for (let m = 1; m <= 11; m++) {
+    const cobrado = db.pagos.filter((p) => p.estado === 'aprobado' && p.fecha.startsWith(per(m)))
+      .reduce((s, p) => s + p.monto, 0);
+    registrarMovimiento(db, { tipo: 'debito', fecha: `${per(m)}-10`,
+      concepto: `Cápita ${m}/2026, C.M.I. y Fondo Inmobiliario`,
+      monto: Math.round(20 * valorCapita(per(m)) * 0.86) + 26780 });
+    registrarMovimiento(db, { tipo: 'deposito', fecha: `${per(m)}-20`, concepto: 'Depósito del tesorero',
+      monto: Math.floor(cobrado / 50000) * 50000 });
+  }
+  registrarGasto(db, { concepto: 'Flores para la tenida de aniversario', monto: 12000, fecha: '2026-06-22' });
+  registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
+  registrarGasto(db, { concepto: 'Artículos de librería', monto: 8500, fecha: '2026-11-26' });
+  return db;
+}
+
+// Contenedor para React: muta la base y avisa a quien la mira
+export function crearAlmacen() {
+  let db = crearDemo();
+  let version = 0;
+  const oyentes = new Set();
+  const avisar = () => { version++; oyentes.forEach((f) => f()); };
+  return {
+    get db() { return db; },
+    version: () => version,
+    suscribir(f) { oyentes.add(f); return () => oyentes.delete(f); },
+    hacer(accion, ...args) { const r = accion(db, ...args); avisar(); return r; },
+    reiniciar() { db = crearDemo(); avisar(); },
+  };
+}

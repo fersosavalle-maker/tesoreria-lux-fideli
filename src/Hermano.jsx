@@ -1,0 +1,189 @@
+import { useState } from 'react';
+import { almacen, useBase } from './datos/almacen.js';
+import { HOY, estadoCuenta, informarPago, valorCapita } from './datos/demo.js';
+import { capitas, fecha, pesos } from './datos/formato.js';
+import { Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
+
+const ir = (vista) => { location.hash = vista; };
+
+export function Inicio() {
+  const db = useBase();
+  const yo = db.personas.find((p) => p.id === db.yo);
+  const e = estadoCuenta(db, yo.id);
+  const debe = e.capitasAdeudadas > 0 || e.derechosPesos > 0;
+  const revision = e.enRevision.reduce((s, p) => s + p.monto, 0);
+  return (
+    <>
+      <div className="saludo">
+        <h1>Hola, {yo.nombres}</h1>
+        <p className="sub">{GRADOS[yo.grado]} · R:. L:. Lux Fideli N.º 598</p>
+      </div>
+      <section className={`estado ${debe ? 'con-deuda' : 'al-dia'}`} aria-live="polite">
+        {debe ? (
+          <>
+            <p className="estado-titulo">Debés {capitas(e.capitasAdeudadas)}</p>
+            <p className="estado-cifra">{pesos(e.deudaHoy)}</p>
+            <p className="estado-nota">al valor de hoy</p>
+          </>
+        ) : (
+          <>
+            <p className="estado-titulo">Estás al día</p>
+            <p className="estado-cifra">{e.saldoAFavor > 0 ? `${pesos(e.saldoAFavor)} a favor` : 'Sin deuda'}</p>
+            <p className="estado-nota">Gracias por tener tus cápitas al día</p>
+          </>
+        )}
+        {revision > 0 && (
+          <p className="estado-revision">
+            Informaste {pesos(revision)}: el tesorero lo está revisando.
+          </p>
+        )}
+        <button className="btn claro" onClick={() => ir('pagar')}>Informar un pago</button>
+      </section>
+      <section className="bloque">
+        <h2>Tus cápitas de 2026</h2>
+        <GrillaAnio db={db} personaId={yo.id} />
+      </section>
+      <p className="nota">
+        La cápita vale <strong>{pesos(valorCapita())}</strong> desde noviembre de 2026. Una cápita atrasada se paga
+        al valor del día en que se paga.
+      </p>
+    </>
+  );
+}
+
+export function Pagar() {
+  const db = useBase();
+  const yo = db.personas.find((p) => p.id === db.yo);
+  const e = estadoCuenta(db, yo.id);
+  const [form, setForm] = useState({ monto: e.deudaHoy || valorCapita(), fecha: HOY, medio: 'transferencia',
+    nroOperacion: '', tercero: false, titular: '' });
+  const [archivo, setArchivo] = useState(null);
+  const [error, setError] = useState('');
+  const [listo, setListo] = useState(null);
+  const cambiar = (k) => (ev) => setForm({ ...form, [k]: ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value });
+
+  const elegirArchivo = (ev) => {
+    const f = ev.target.files?.[0];
+    if (!f) return;
+    if (f.size > 8 * 1024 * 1024) { setError('El archivo pesa más de 8 MB. Probá con una captura de pantalla.'); return; }
+    const lector = new FileReader();
+    lector.onload = () => setArchivo({ nombre: f.name, url: lector.result, imagen: f.type.startsWith('image/') });
+    lector.readAsDataURL(f);
+    setError('');
+  };
+
+  const enviar = (ev) => {
+    ev.preventDefault();
+    const monto = Math.round(Number(String(form.monto).replace(/\D/g, '')));
+    if (!monto) return setError('Indicá el monto que pagaste.');
+    if (!archivo) return setError('Adjuntá el comprobante: una captura o el PDF de la transferencia.');
+    if (form.tercero && !form.titular.trim()) return setError('Indicá quién hizo el pago.');
+    const pago = almacen.hacer(informarPago, { personaId: yo.id, monto, fecha: form.fecha, medio: form.medio,
+      nroOperacion: form.nroOperacion, titular: form.tercero ? form.titular : '', comprobante: archivo.url });
+    setListo(pago);
+  };
+
+  if (listo) {
+    return (
+      <section className="hecho">
+        <h1>Pago informado</h1>
+        <p>Informaste <strong>{pesos(listo.monto)}</strong> del {fecha(listo.fecha)}. El tesorero lo va a validar y
+          te llega el recibo por mail.</p>
+        <p className="sub">Hasta entonces figura como “en revisión” y no cambia tu saldo.</p>
+        <div className="acciones">
+          <button className="btn" onClick={() => ir('inicio')}>Volver al inicio</button>
+          <button className="btn secundario" onClick={() => ir('pagos')}>Ver mis pagos</button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <form className="formulario" onSubmit={enviar} noValidate>
+      <h1>Informar un pago</h1>
+      <p className="sub">{e.deudaHoy > 0 ? `Debés ${capitas(e.capitasAdeudadas)}: ${pesos(e.deudaHoy)}.` : 'Estás al día: lo que pagues queda a favor.'}</p>
+
+      <label htmlFor="monto">Monto pagado</label>
+      <div className="campo-pesos">
+        <span aria-hidden="true">$</span>
+        <input id="monto" inputMode="numeric" value={form.monto} onChange={cambiar('monto')} autoComplete="off" />
+      </div>
+
+      <label htmlFor="fecha">Fecha del pago</label>
+      <input id="fecha" type="date" value={form.fecha} max={HOY} onChange={cambiar('fecha')} />
+
+      <fieldset>
+        <legend>¿Cómo pagaste?</legend>
+        <div className="segmento">
+          {['transferencia', 'billetera'].map((m) => (
+            <label key={m} className={form.medio === m ? 'activo' : ''}>
+              <input type="radio" name="medio" value={m} checked={form.medio === m} onChange={cambiar('medio')} />
+              {MEDIOS[m]}
+            </label>
+          ))}
+        </div>
+        <p className="ayuda">Si pagaste en efectivo, lo registra el tesorero en el momento.</p>
+      </fieldset>
+
+      <label htmlFor="op">Número de operación <span className="opcional">(si lo tenés)</span></label>
+      <input id="op" inputMode="numeric" value={form.nroOperacion} onChange={cambiar('nroOperacion')} autoComplete="off" />
+
+      <label htmlFor="comprobante">Comprobante</label>
+      <label className={`adjuntar ${archivo ? 'con-archivo' : ''}`} htmlFor="comprobante">
+        {archivo?.imagen ? <img src={archivo.url} alt="Vista previa del comprobante" /> : null}
+        <span>{archivo ? archivo.nombre : 'Tocá para elegir una captura o un PDF'}</span>
+      </label>
+      <input id="comprobante" className="oculto" type="file" accept="image/*,application/pdf" onChange={elegirArchivo} />
+
+      <label className="check" htmlFor="tercero">
+        <input id="tercero" type="checkbox" checked={form.tercero} onChange={cambiar('tercero')} />
+        Lo pagó otra persona desde su cuenta
+      </label>
+      {form.tercero && (
+        <>
+          <label htmlFor="titular">¿Quién?</label>
+          <input id="titular" value={form.titular} onChange={cambiar('titular')} placeholder="Nombre del titular de la cuenta" />
+        </>
+      )}
+
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn ancho" type="submit">Enviar al tesorero</button>
+    </form>
+  );
+}
+
+const ESTADOS_PAGO = { aprobado: 'Aprobado', pendiente: 'En revisión', rechazado: 'Rechazado' };
+
+export function Pagos() {
+  const db = useBase();
+  const [abierto, setAbierto] = useState(null);
+  const mios = db.pagos.filter((p) => p.personaId === db.yo).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.orden - a.orden);
+  return (
+    <>
+      <h1>Mis pagos</h1>
+      <p className="sub">{mios.length} pagos en 2026</p>
+      <ul className="lista">
+        {mios.map((p) => (
+          <li key={p.id} className="fila">
+            <div>
+              <p className="fila-titulo">{fecha(p.fecha)} · {MEDIOS[p.medio]}</p>
+              <p className="fila-sub">
+                <span className={`chip ${p.estado}`}>{ESTADOS_PAGO[p.estado]}</span>
+                {p.estado === 'rechazado' && <span> {p.motivo}</span>}
+              </p>
+            </div>
+            <div className="fila-der">
+              <p className="monto">{pesos(p.monto)}</p>
+              {p.recibo && <button className="enlace" onClick={() => setAbierto(p)}>Recibo</button>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {abierto && (
+        <Dialogo titulo="Recibo" onCerrar={() => setAbierto(null)}>
+          <Recibo db={db} pago={abierto} />
+        </Dialogo>
+      )}
+    </>
+  );
+}

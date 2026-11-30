@@ -1,0 +1,10 @@
+{
+  "name": "Tesorería Lux Fideli N.º 598",
+  "short_name": "Tesorería 598",
+  "lang": "es-AR",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1d3f8f",
+  "icons": [{ "src": "icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
