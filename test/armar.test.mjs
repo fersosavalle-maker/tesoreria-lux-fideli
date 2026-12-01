@@ -119,3 +119,26 @@ test('demo: anular un cobro repetido devuelve la cuenta y avisa', async () => {
     && a.texto.includes(`0001-${String(dos.recibo).padStart(8, '0')}`)));
   assert.equal(uno.estado, 'aprobado');
 });
+
+test('demo: baja con fecha, las cápitas posteriores dejan de contar y la fecha se corrige', async () => {
+  const { cambiarEstado, estadoCuenta, mesesDelAnio } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const ledesma = db.personas.find((p) => p.apellido === 'LEDESMA'); // debe septiembre, octubre y noviembre
+  assert.equal(estadoCuenta(db, ledesma.id).capitasAdeudadas, 3);
+  cambiarEstado(db, ledesma.id, 'baja', 'Renuncia', '2026-09-20');
+  assert.equal(estadoCuenta(db, ledesma.id).capitasAdeudadas, 1);
+  assert.deepEqual(mesesDelAnio(db, ledesma.id).slice(8, 11).map((m) => m.estado), ['debe', 'nocorre', 'nocorre']);
+  cambiarEstado(db, ledesma.id, 'baja', 'Renuncia', '2026-10-05');
+  assert.equal(estadoCuenta(db, ledesma.id).capitasAdeudadas, 2);
+  cambiarEstado(db, ledesma.id, 'activo');
+  assert.equal(estadoCuenta(db, ledesma.id).capitasAdeudadas, 3);
+  assert.equal(ledesma.estadoDesde, db.hoy);
+});
+
+test('demo: los exentos no reciben avisos', async () => {
+  const { cobrarEfectivo } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const exento = db.personas.find((p) => p.condicion === 'exenta');
+  cobrarEfectivo(db, exento.id, 10000);
+  assert.equal(db.avisos.filter((a) => a.personaId === exento.id).length, 0);
+});

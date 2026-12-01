@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { estadoCuenta, mesesDelAnio, posicion, rolActivo } from './datos/demo.js';
+import { estadoCuenta, mesesDelAnio, pendienteDeCargo, posicion, rolActivo } from './datos/demo.js';
 import { MESES, capitas, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
@@ -378,6 +378,12 @@ export function Ficha({ personaId, onCerrar }) {
   const [monto, setMonto] = useState(String(e.deudaHoy || ''));
   const [estado, setEstado] = useState(p.estado === 'candidato' ? 'candidato' : p.estado);
   const [motivo, setMotivo] = useState('');
+  const [desde, setDesde] = useState(p.estadoDesde || db.hoy);
+  const elegirEstado = (v) => { setEstado(v); setDesde(v === p.estado ? (p.estadoDesde || db.hoy) : db.hoy); };
+  // Con la baja, las cápitas de los meses posteriores a la fecha dejan de contar (la del mes de la baja sigue)
+  const dejanDeContar = estado === 'baja' ? db.cargos.filter((c) => c.personaId === personaId && c.periodo
+    && `${c.periodo}-01` > desde && !c.anulado && pendienteDeCargo(db, c) > 1e-6) : [];
+  const cambiaFecha = estado !== 'activo' && estado === p.estado && desde !== p.estadoDesde;
   const [msj, setMsj] = useState('');
   const [error, setError] = useState('');
 
@@ -409,8 +415,14 @@ export function Ficha({ personaId, onCerrar }) {
   };
   const guardarEstado = async (ev) => {
     ev.preventDefault();
-    try { await hacer('cambiarEstado', personaId, estado, motivo); setError(''); setMsj('Estado actualizado.'); }
-    catch (err) { setError(err.message); }
+    if (estado !== 'activo' && !desde) return setError('Indicá la fecha.');
+    try {
+      await hacer('cambiarEstado', personaId, estado, estado === p.estado ? (motivo || p.motivoEstado) : motivo,
+        estado === 'activo' ? null : desde);
+      setError('');
+      setMsj(estado === 'baja' ? `Baja registrada desde el ${fecha(desde)}: no genera deuda después de esa fecha.`
+        : 'Estado actualizado.');
+    } catch (err) { setError(err.message); }
   };
 
   return (
@@ -469,7 +481,7 @@ export function Ficha({ personaId, onCerrar }) {
       {p.estado !== 'candidato' && (
         <form className="mini" onSubmit={guardarEstado}>
           <h3>Estado en la logia</h3>
-          <select aria-label="Estado" value={estado} onChange={(ev) => setEstado(ev.target.value)}>
+          <select aria-label="Estado" value={estado} onChange={(ev) => elegirEstado(ev.target.value)}>
             <option value="activo">Activo</option>
             <option value="suspendido">Suspendido (deja de generar cápitas)</option>
             <option value="baja">Baja: renuncia, expulsión, pase (pierde el acceso)</option>
@@ -477,7 +489,24 @@ export function Ficha({ personaId, onCerrar }) {
           {estado !== 'activo' && estado !== p.estado && (
             <input aria-label="Motivo" placeholder="Motivo (obligatorio)" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} />
           )}
-          <button className="btn secundario" type="submit" disabled={estado === p.estado}>Guardar estado</button>
+          {estado !== 'activo' && (
+            <>
+              <label className="et" htmlFor="f-desde">{estado === 'baja' ? 'Fecha de la baja' : 'Suspendido desde'}</label>
+              <input id="f-desde" type="date" value={desde} onChange={(ev) => setDesde(ev.target.value)} />
+            </>
+          )}
+          {estado === 'baja' && desde && (
+            <p className="fila-sub">
+              {dejanDeContar.length
+                ? `Deja de deber ${dejanDeContar.length === 1 ? 'la cápita' : 'las cápitas'} de ${dejanDeContar
+                  .sort((a, b) => a.periodo.localeCompare(b.periodo)).map((c) => periodoLargo(c.periodo)).join(', ')
+                  .replace(/, ([^,]*)$/, ' y $1')}. `
+                : 'No tiene cápitas pendientes posteriores a esa fecha. '}
+              La del mes de la baja sigue contando. Si después corregís la fecha, la cuenta se recalcula sola.
+            </p>
+          )}
+          <button className="btn secundario" type="submit" disabled={estado === p.estado && !cambiaFecha}>
+            {cambiaFecha ? 'Guardar la fecha' : 'Guardar estado'}</button>
         </form>
       )}
       {error && <p className="error" role="alert">{error}</p>}

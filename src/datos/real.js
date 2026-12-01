@@ -88,8 +88,9 @@ export const acciones = {
     return unaFila(cliente.from('pagos').insert({ persona_id: personaId, fecha: hoyArgentina(), monto,
       medio: 'efectivo', estado: 'aprobado' }).select('id'));
   },
-  async cambiarEstado(personaId, estado, motivo) {
-    return unaFila(cliente.from('personas').update({ estado, motivo_estado: motivo?.trim() || null, estado_desde: null })
+  async cambiarEstado(personaId, estado, motivo, desde = null) {
+    return unaFila(cliente.from('personas').update({ estado, motivo_estado: estado === 'activo' ? null : motivo?.trim() || null,
+      estado_desde: (estado !== 'activo' && desde) || null })
       .eq('id', personaId).select('id'));
   },
   async iniciar(personaId) {

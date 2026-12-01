@@ -477,3 +477,45 @@ test('si se anula el primero de dos pagos iguales, el otro pasa a cubrir la cáp
   assert.equal(Number(e.capitas_adeudadas), 0);
   assert.equal(Number(e.saldo_a_favor), 0);
 });
+
+test('baja con fecha: las cápitas posteriores dejan de contar, sin borrar nada, y la fecha se puede corregir', async () => {
+  const db = await nuevaBase(); // B debe octubre y noviembre
+  const deuda = async () => Number((await estado(db, U.tes, P.b)).capitas_adeudadas);
+  assert.equal(await deuda(), 2);
+  await como(db, U.tes, `update public.personas set estado = 'baja', motivo_estado = 'Renuncia', estado_desde = '2026-10-15' where id = $1`, [P.b]);
+  assert.equal(await deuda(), 1); // octubre (mes de la baja) sigue; noviembre no
+  await como(db, U.tes, `update public.personas set estado_desde = '2026-09-30' where id = $1`, [P.b]);
+  assert.equal(await deuda(), 0);
+  await como(db, U.tes, `update public.personas set estado_desde = '2026-11-02' where id = $1`, [P.b]);
+  assert.equal(await deuda(), 2); // corregida la fecha, vuelven a contar
+  assert.equal((await db.query(`select count(*)::int n from public.cargos where persona_id = $1 and not anulado`, [P.b])).rows[0].n, 2);
+  // reincorporado: cuenta todo y la fecha es la de hoy
+  await como(db, U.tes, `update public.personas set estado = 'activo', motivo_estado = null where id = $1`, [P.b]);
+  const f = (await db.query(`select estado_desde::text d, current_date::text hoy from public.personas where id = $1`, [P.b])).rows[0];
+  assert.equal(f.d, f.hoy);
+});
+
+test('baja con fecha: un saldo a favor se aplica a lo que queda por deber', async () => {
+  const db = await nuevaBase();
+  const pago = await informar(db, U.b, P.b, 45000);
+  await resolver(db, U.tes, pago, 'aprobado'); // cubre octubre; debe noviembre
+  await como(db, U.tes, `update public.personas set estado = 'baja', motivo_estado = 'Pase', estado_desde = '2026-10-20' where id = $1`, [P.b]);
+  const e = await estado(db, U.tes, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 0);
+  assert.equal(Number(e.saldo_a_favor), 0);
+});
+
+test('exentos: no reciben avisos ni en la app ni por mail', async () => {
+  const db = await nuevaBase();
+  await db.query(`update public.personas set condicion = 'exenta' where id = $1`, [P.a]);
+  const pago = await informar(db, U.a, P.a, 45000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  await db.query(`select public.avisos_del_dia('2026-12-01')`);
+  await db.query(`select public.avisos_del_dia('2026-12-06')`);
+  await db.query(`insert into public.valores_capita (vigente_desde, monto) values ('2027-01-01', 50000)`);
+  assert.equal((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.a])).rows[0].n, 0);
+  assert.ok((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.b])).rows[0].n > 0);
+  // el de prueba del sistema sí entra
+  await db.query(`insert into public.avisos (persona_id, tipo, titulo, texto) values ($1, 'prueba', 'Prueba', 'x')`, [P.a]);
+  assert.equal((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.a])).rows[0].n, 1);
+});

@@ -21,6 +21,15 @@ const per = (m) => `2026-${String(m).padStart(2, '0')}`;
 
 const pagoDe = (db, id) => db.pagos.find((p) => p.id === id);
 
+// Un cargo cuenta si no está anulado y no es de un mes posterior a la baja del hermano
+// (la cápita del mes de la baja sigue contando: vence el día 1). Igual que la vista cargos_saldo de la base.
+export function cargoVigente(db, cargo) {
+  if (cargo.anulado) return false;
+  if (!cargo.periodo) return true;
+  const p = db.personas.find((x) => x.id === cargo.personaId);
+  return !(p?.estado === 'baja' && p.estadoDesde && `${cargo.periodo}-01` > p.estadoDesde);
+}
+
 export function pendienteDeCargo(db, cargo) {
   const usadas = db.imputaciones
     .filter((i) => i.cargoId === cargo.id && pagoDe(db, i.pagoId)?.estado === 'aprobado')
@@ -40,7 +49,7 @@ export function imputar(db, personaId, fechaIso) {
     let resto = restoDePago(db, pago);
     if (resto <= 0) continue;
     const cargos = db.cargos
-      .filter((c) => c.personaId === personaId && !c.anulado && pendienteDeCargo(db, c) > 1e-6)
+      .filter((c) => c.personaId === personaId && cargoVigente(db, c) && pendienteDeCargo(db, c) > 1e-6)
       .sort((a, b) => (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
     for (const cargo of cargos) {
       if (resto <= 0) break;
@@ -56,7 +65,7 @@ export function imputar(db, personaId, fechaIso) {
 }
 
 export function estadoCuenta(db, personaId) {
-  const cargos = db.cargos.filter((c) => c.personaId === personaId && !c.anulado);
+  const cargos = db.cargos.filter((c) => c.personaId === personaId && cargoVigente(db, c));
   let capitasAdeudadas = 0;
   let congelados = 0;
   for (const c of cargos) {
@@ -87,7 +96,7 @@ export function mesesDelAnio(db, personaId, anio = db.hoy.slice(0, 4)) {
   const hoy = db.hoy.slice(0, 7);
   return Array.from({ length: 12 }, (_, i) => {
     const periodo = `${anio}-${String(i + 1).padStart(2, '0')}`;
-    const cargo = db.cargos.find((c) => c.personaId === personaId && c.periodo === periodo && !c.anulado);
+    const cargo = db.cargos.find((c) => c.personaId === personaId && c.periodo === periodo && cargoVigente(db, c));
     if (cargo) {
       const p = pendienteDeCargo(db, cargo);
       if (p <= 1e-6) return { periodo, estado: 'pagada' };
@@ -159,12 +168,13 @@ export function cobrarEfectivo(db, personaId, monto, fechaIso = db.hoy) {
   return aprobar(db, pago.id);
 }
 
-export function cambiarEstado(db, personaId, estado, motivo) {
+export function cambiarEstado(db, personaId, estado, motivo, desde = null) {
   if (estado !== 'activo' && !motivo?.trim()) throw new Error('Suspender o dar de baja requiere un motivo');
   const p = db.personas.find((x) => x.id === personaId);
   p.estado = estado;
-  p.motivoEstado = motivo?.trim() || '';
-  p.estadoDesde = db.hoy;
+  p.motivoEstado = estado === 'activo' ? '' : motivo.trim();
+  p.estadoDesde = (estado !== 'activo' && desde) || db.hoy;
+  imputar(db, personaId, db.hoy); // si tenía algo a favor, va a lo que queda por deber
 }
 
 export function generarCapitas(db, periodo) {
@@ -192,6 +202,7 @@ export function quitarRol(db, userId, rol) {
 }
 
 function avisar(db, personaId, tipo, titulo, texto) {
+  if (db.personas.find((p) => p.id === personaId)?.condicion === 'exenta') return; // los exentos no reciben avisos
   db.avisos.push({ id: nuevoId('av'), personaId, tipo, titulo, texto, creado: `${db.hoy}T12:00:00Z`, mailEstado: 'enviado' });
 }
 
