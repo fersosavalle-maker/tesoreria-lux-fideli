@@ -573,3 +573,25 @@ test('derechos y aranceles: solo el tesorero los carga, con concepto, y el desti
   assert.equal(Number((await estado(db, U.tes, P.b)).derechos_congelados_pesos), 0); // fue al diploma, no a las cápitas
   assert.equal(Number((await estado(db, U.tes, P.b)).capitas_adeudadas), 2);
 });
+
+test('préstamo en cuotas: sale de lo que tiene el tesorero, vuelve con las devoluciones y no se pasa', async () => {
+  const db = await nuevaBase();
+  const enPoder = async () => Number((await como(db, U.tes, 'select en_poder_tesorero from public.posicion_tesoreria')).rows[0].en_poder_tesorero);
+  const antes = await enPoder();
+  // sin cuotas no se carga un préstamo
+  await assert.rejects(como(db, U.tes, `insert into public.prestamos (beneficiario_persona_id, tipo, monto, fecha) values ($1, 'prestamo', 300000, '2026-12-01')`, [P.b]), /prestamos_cuotas/);
+  const id = (await como(db, U.tes, `insert into public.prestamos (beneficiario_persona_id, tipo, monto, fecha, medio, cuotas, primera_cuota, detalle)
+    values ($1, 'prestamo', 300000, '2026-12-01', 'transferencia', 6, '2027-01-01', 'Acta del 30/11') returning id`, [P.b])).rows[0].id;
+  assert.equal(await enPoder(), antes - 300000);
+  await como(db, U.tes, `insert into public.devoluciones (prestamo_id, fecha, monto) values ($1, '2027-01-05', 50000)`, [id]);
+  assert.equal(await enPoder(), antes - 250000);
+  assert.equal(Number((await como(db, U.tes, 'select prestamos_a_cobrar from public.posicion_tesoreria')).rows[0].prestamos_a_cobrar), 250000);
+  await assert.rejects(como(db, U.tes, `insert into public.devoluciones (prestamo_id, fecha, monto) values ($1, '2027-02-05', 260000)`, [id]), /supera lo que falta.*\$250\.000/);
+  // el hermano no lo ve ni registra devoluciones; una ayuda no se devuelve
+  assert.equal((await como(db, U.b, 'select * from public.prestamos')).rows.length, 0);
+  await assert.rejects(como(db, U.b, `insert into public.devoluciones (prestamo_id, fecha, monto) values ($1, '2027-01-05', 1000)`, [id]), /row-level security/);
+  const ayuda = (await como(db, U.tes, `insert into public.prestamos (beneficiario_persona_id, tipo, monto, fecha) values ($1, 'ayuda', 80000, '2026-12-01') returning id`, [P.a])).rows[0].id;
+  await assert.rejects(como(db, U.tes, `insert into public.devoluciones (prestamo_id, fecha, monto) values ($1, '2027-01-05', 1000)`, [ayuda]), /no se devuelve/);
+  // nada se borra
+  await assert.rejects(como(db, U.tes, `delete from public.prestamos where id = $1`, [id]), /permission denied/);
+});

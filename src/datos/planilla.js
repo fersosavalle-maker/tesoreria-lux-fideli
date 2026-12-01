@@ -91,8 +91,11 @@ export function armarPlanilla(db, ExcelJS) {
     fila('Cobrado', pos.cobrado, PESOS);
     fila('Depositado en la Gran Tesorería', -pos.depositado, PESOS);
     fila('Gastos del taller', -pos.gastos, PESOS);
+    if (pos.prestado) fila('Préstamos y ayudas entregados (total)', -pos.prestado, PESOS);
+    if (pos.devuelto) fila('Devoluciones de préstamos (total)', pos.devuelto, PESOS);
     fila('En poder del tesorero', pos.enPoder, PESOS, true);
     fila('Saldo en la Gran Tesorería', pos.saldoGT, PESOS, true);
+    if (pos.prestamosACobrar) fila('Préstamos a cobrar (total, sin nombres)', pos.prestamosACobrar, PESOS);
   }
   r.addRow([]);
   r.addRow(['Calculado con lo registrado en la app a la fecha de la planilla.']).font = { italic: true, color: { argb: 'FF667085' } };

@@ -50,6 +50,15 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     gastos: (f.gastos || []).filter((g) => !g.anulado).map((g) => ({
       id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha,
     })),
+    prestamos: (f.prestamos || []).filter((x) => !x.anulado).map((x) => ({
+      id: x.id, personaId: x.beneficiario_persona_id, texto: x.beneficiario_texto || '', tipo: x.tipo, monto: Number(x.monto),
+      fecha: x.fecha, medio: x.medio || 'efectivo', cuotas: x.cuotas || null,
+      primeraCuota: x.primera_cuota ? x.primera_cuota.slice(0, 7) : null, detalle: x.detalle || x.acta || '',
+    })),
+    devoluciones: (f.devoluciones || []).filter((d) => !d.anulado).map((d) => ({
+      id: d.id, prestamoId: d.prestamo_id, monto: Number(d.monto), fecha: d.fecha, medio: d.medio || 'efectivo',
+    })),
+    tienePrestamos: !!f.tienePrestamos,
     ajustes: {
       diaDesde: aj.dia_desde ?? 1, diaHasta: aj.dia_hasta ?? 10, billetera: aj.billetera || '', titular: aj.titular || '',
       alias: aj.alias || '', cvu: aj.cvu || '', efectivo: aj.efectivo || '', nota: aj.nota || '',

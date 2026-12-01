@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { cargoVigente, estadoCuenta, mesesDelAnio, pendienteDeCargo, posicion, rolActivo, valorCapita } from './datos/demo.js';
+import { cargoVigente, estadoCuenta, estadoPrestamo, mesesDelAnio, pendienteDeCargo, posicion, rolActivo, valorCapita } from './datos/demo.js';
 import { MESES, capitas, etiquetaCargo, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
@@ -297,10 +297,15 @@ const DERECHOS = [['aumento_salario', 'Aumento de salario', 5], ['exaltacion', '
 const NO_POR_HERMANO = new Set(['Cuota Gran Logia', 'Cápita Social', 'Estudios Superiores', 'Menores de 25 años',
   'Cápita Locación', 'Iniciación', 'Ascenso', 'Exaltación', 'Duplicado de Carta Constitutiva']);
 
+// Para comparar lo que escribe el tesorero con las sugerencias, sin importar mayúsculas ni tildes
+const normal = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+const aNumero = (t) => Math.round(Number(String(t).replace(/\D/g, ''))) || 0;
+
+// Cobros y cargos del hermano: concepto e importe los escribe el tesorero; las sugerencias solo ayudan a completar
 function DerechosDeLaFicha({ db, p }) {
-  const [opcion, setOpcion] = useState('');
-  const [detalle, setDetalle] = useState('');
+  const [concepto, setConcepto] = useState('');
   const [monto, setMonto] = useState('');
+  const [montoTocado, setMontoTocado] = useState(false);
   const [cobro, setCobro] = useState('ahora');
   const [cobrado, setCobrado] = useState('');
   const [medio, setMedio] = useState('efectivo');
@@ -308,46 +313,48 @@ function DerechosDeLaFicha({ db, p }) {
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
   if (!db.tieneDerechos || db.rol !== 'tesorero') return null;
+  const vc = valorCapita(db) || 0;
   const aranceles = (db.aranceles || []).filter((a) => !NO_POR_HERMANO.has(a.concepto))
     .sort((a, b) => a.concepto.localeCompare(b.concepto, 'es'));
-  const vc = valorCapita(db) || 0;
-  const derecho = DERECHOS.find(([k]) => `d:${k}` === opcion);
-  const arancel = aranceles.find((a) => `a:${a.concepto}` === opcion);
-  const importe = derecho ? derecho[2] * vc : Math.round(Number(String(monto).replace(/\D/g, '')) || 0);
+  const derecho = DERECHOS.find(([, et]) => normal(et) === normal(concepto));
+  const arancel = aranceles.find((a) => normal(a.concepto) === normal(concepto));
+  const sugerido = derecho ? derecho[2] * vc : arancel ? arancel.monto : 0;
+  const importe = aNumero(monto);
   const pendientes = db.cargos.filter((c) => c.personaId === p.id && !c.periodo && cargoVigente(db, c)
     && pendienteDeCargo(db, c) > 1e-6);
-  const elegir = (v) => {
-    setOpcion(v); setError(''); setMsj('');
-    const a = aranceles.find((x) => `a:${x.concepto}` === v);
-    setMonto(a ? String(a.monto) : '');
-    setDetalle('');
-    setCobrado('');
+  const escribirConcepto = (v) => {
+    setConcepto(v); setError(''); setMsj('');
+    const d = DERECHOS.find(([, et]) => normal(et) === normal(v));
+    const a = aranceles.find((x) => normal(x.concepto) === normal(v));
+    if (!montoTocado && (d || a)) setMonto(String(d ? d[2] * vc : a.monto));
   };
   const guardar = async (ev) => {
     ev.preventDefault();
-    if (!opcion) return setError('Elegí el concepto.');
-    if (opcion === 'otro' && !detalle.trim()) return setError('Escribí el concepto (por ejemplo, Diploma).');
+    if (!concepto.trim()) return setError('Escribí el concepto.');
     if (!importe) return setError('Indicá el importe.');
-    const cob = cobro === 'ahora' ? (Math.round(Number(String(cobrado).replace(/\D/g, ''))) || importe) : null;
+    const cob = cobro === 'ahora' ? (aNumero(cobrado) || importe) : null;
     if (cob != null && cob > importe) return setError('Lo cobrado no puede superar el importe.');
+    // Derecho en cápitas solo si se respetó el importe sugerido (queda congelado a la cápita de hoy)
+    const enCapitas = derecho && importe === derecho[2] * vc;
     setGuardando(true);
     try {
       await hacer('registrarCargo', {
         personaId: p.id,
         concepto: derecho ? derecho[0] : arancel ? 'arancel' : 'otro',
-        detalle: derecho ? derecho[1] : arancel ? arancel.concepto : detalle.trim(),
-        capitas: derecho ? derecho[2] : 1,
-        valor: derecho ? vc : importe,
+        detalle: derecho ? derecho[1] : concepto.trim(),
+        capitas: enCapitas ? derecho[2] : 1,
+        valor: enCapitas ? vc : importe,
         cobrado: cob, medio,
       });
-      setError(''); setOpcion(''); setMonto(''); setDetalle(''); setCobrado('');
+      setError(''); setConcepto(''); setMonto(''); setMontoTocado(false); setCobrado('');
       setMsj(cob != null ? `Registrado y cobrado (${pesos(cob)}). El recibo queda en «Mis pagos» del hermano.`
         : 'Registrado como deuda: el hermano lo ve en su cuenta.');
     } catch (err) { setError(err.message); } finally { setGuardando(false); }
   };
   return (
     <form className="mini" onSubmit={guardar}>
-      <h3>Derechos y aranceles</h3>
+      <h3>Otros cobros y cargos</h3>
+      <p className="fila-sub">Derechos, aranceles, diploma, mandil… Escribí el concepto y el importe.</p>
       {pendientes.length > 0 && (
         <ul className="pendientes-ld">
           {pendientes.map((c) => (
@@ -356,40 +363,32 @@ function DerechosDeLaFicha({ db, p }) {
           ))}
         </ul>
       )}
-      <select aria-label="Concepto" value={opcion} onChange={(ev) => elegir(ev.target.value)}>
-        <option value="">Elegí el concepto…</option>
-        <optgroup label="Derechos de la logia (en cápitas)">
-          {DERECHOS.map(([k, et, n]) => <option key={k} value={`d:${k}`}>{et} · {n} cápitas</option>)}
-        </optgroup>
-        <optgroup label="Gran Logia">
-          {aranceles.map((a) => <option key={a.concepto} value={`a:${a.concepto}`}>{a.concepto}</option>)}
-        </optgroup>
-        <option value="otro">Otro concepto (diploma, etc.)</option>
-      </select>
-      {opcion === 'otro' && (
-        <input aria-label="Concepto" placeholder="Concepto (por ejemplo, Diploma)" value={detalle}
-          onChange={(ev) => setDetalle(ev.target.value)} />
-      )}
+      <input aria-label="Concepto" list={`conceptos-${p.id}`} placeholder="Concepto (por ejemplo, Diploma)" value={concepto}
+        onChange={(ev) => escribirConcepto(ev.target.value)} />
+      <datalist id={`conceptos-${p.id}`}>
+        {DERECHOS.map(([k, et]) => <option key={k} value={et} />)}
+        {aranceles.map((a) => <option key={a.concepto} value={a.concepto} />)}
+        <option value="Diploma" />
+      </datalist>
+      <div className="campo-pesos"><span aria-hidden="true">$</span>
+        <input aria-label="Importe" inputMode="numeric" placeholder="Importe" value={monto}
+          onChange={(ev) => { setMonto(ev.target.value); setMontoTocado(true); }} />
+      </div>
       {derecho && (
-        <p className="fila-sub">{derecho[2]} cápitas × {pesos(vc)} = <strong>{pesos(importe)}</strong>. Queda congelado a ese valor.</p>
+        <p className="fila-sub">Sugerido: {derecho[2]} cápitas × {pesos(vc)} = {pesos(derecho[2] * vc)}
+          {importe === derecho[2] * vc ? ', congelado a ese valor.' : '. Va el importe que escribiste.'}</p>
       )}
-      {(arancel || opcion === 'otro') && (
-        <>
-          <div className="campo-pesos"><span aria-hidden="true">$</span>
-            <input aria-label="Importe" inputMode="numeric" value={monto} onChange={(ev) => setMonto(ev.target.value)} />
-          </div>
-          {arancel?.vigenteHasta && arancel.vigenteHasta < db.hoy && (
-            <p className="fila-sub marca">Es el último valor cargado de la Gran Logia (vigente hasta el {fecha(arancel.vigenteHasta)}):
-              confirmalo antes de cobrar.</p>
-          )}
-        </>
+      {arancel && (
+        <p className={`fila-sub ${arancel.vigenteHasta && arancel.vigenteHasta < db.hoy ? 'marca' : ''}`}>
+          Último valor cargado de la Gran Logia: {pesos(arancel.monto)}
+          {arancel.vigenteHasta ? ` (vigente hasta el ${fecha(arancel.vigenteHasta)})` : ''}.</p>
       )}
-      {opcion && (
+      {concepto.trim() && importe > 0 && (
         <>
           <div className="segmento">
             {[['ahora', 'Lo pagó ahora'], ['deuda', 'Queda como deuda']].map(([k, et]) => (
               <label key={k} className={cobro === k ? 'activo' : ''}>
-                <input type="radio" name="cobro-derecho" value={k} checked={cobro === k} onChange={() => setCobro(k)} />{et}
+                <input type="radio" name={`cobro-${p.id}`} value={k} checked={cobro === k} onChange={() => setCobro(k)} />{et}
               </label>
             ))}
           </div>
@@ -401,7 +400,7 @@ function DerechosDeLaFicha({ db, p }) {
                 <option value="billetera">Billetera</option>
               </select>
               <div className="campo-pesos"><span aria-hidden="true">$</span>
-                <input aria-label="Monto cobrado" inputMode="numeric" placeholder={String(importe || '')} value={cobrado}
+                <input aria-label="Monto cobrado" inputMode="numeric" placeholder={String(importe)} value={cobrado}
                   onChange={(ev) => setCobrado(ev.target.value)} />
               </div>
             </div>
@@ -415,7 +414,161 @@ function DerechosDeLaFicha({ db, p }) {
   );
 }
 
-// Pagos del hermano en su ficha, con la anulación de un pago aprobado por error (por ejemplo, aprobado dos veces)
+// Préstamos (se devuelven en cuotas mensuales) y ayudas (no se devuelven). Solo los ven tesorero y revisor.
+function PrestamosDeLaFicha({ db, p }) {
+  const [a, m] = db.hoy.split('-').map(Number);
+  const proximoMes = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`;
+  const vacio = { tipo: 'prestamo', monto: '', fecha: db.hoy, medio: 'efectivo', cuotas: '6', primeraCuota: proximoMes, detalle: '' };
+  const [nuevo, setNuevo] = useState(null);
+  const [devolviendo, setDevolviendo] = useState(null);
+  const [dev, setDev] = useState({ monto: '', medio: 'efectivo', fecha: db.hoy });
+  const [msj, setMsj] = useState('');
+  const [error, setError] = useState('');
+  if (!db.tienePrestamos || (db.rol !== 'tesorero' && db.rol !== 'revisor')) return null;
+  const propios = (db.prestamos || []).filter((x) => x.personaId === p.id).sort((x, y) => y.fecha.localeCompare(x.fecha));
+  const puede = db.rol === 'tesorero';
+  const campo = (k) => (ev) => setNuevo({ ...nuevo, [k]: ev.target.value });
+  const montoNuevo = nuevo ? aNumero(nuevo.monto) : 0;
+  const cuotasNuevo = nuevo ? Number(nuevo.cuotas) || 0 : 0;
+  const guardar = async (ev) => {
+    ev.preventDefault();
+    if (!montoNuevo) return setError('Indicá el monto.');
+    if (nuevo.tipo === 'prestamo' && !(cuotasNuevo >= 1 && cuotasNuevo <= 60)) return setError('Indicá entre 1 y 60 cuotas.');
+    try {
+      await hacer('registrarPrestamo', { personaId: p.id, tipo: nuevo.tipo, monto: montoNuevo, fecha: nuevo.fecha,
+        medio: nuevo.medio, cuotas: cuotasNuevo, primeraCuota: nuevo.primeraCuota, detalle: nuevo.detalle });
+      setNuevo(null); setError('');
+      setMsj(nuevo.tipo === 'prestamo'
+        ? `Préstamo registrado: ${cuotasNuevo} ${cuotasNuevo === 1 ? 'cuota' : 'cuotas'} de ${pesos(Math.round(montoNuevo / cuotasNuevo))} desde ${periodoLargo(nuevo.primeraCuota)}.`
+        : 'Ayuda registrada.');
+    } catch (err) { setError(err.message); }
+  };
+  const abrirDevolucion = (pr) => {
+    const e = estadoPrestamo(db, pr);
+    setDevolviendo(pr.id); setDev({ monto: String(Math.min(e.cuota, e.saldo)), medio: 'efectivo', fecha: db.hoy });
+    setError(''); setMsj('');
+  };
+  const devolver = async (pr) => {
+    const monto = aNumero(dev.monto);
+    if (!monto) return setError('Indicá el monto devuelto.');
+    try {
+      await hacer('registrarDevolucion', { prestamoId: pr.id, monto, fecha: dev.fecha, medio: dev.medio });
+      setDevolviendo(null); setError(''); setMsj(`Devolución de ${pesos(monto)} registrada.`);
+    } catch (err) { setError(err.message); }
+  };
+  if (!propios.length && !puede) return null;
+  return (
+    <div className="mini">
+      <h3>Préstamos y ayudas</h3>
+      <p className="fila-sub">Solo los ven el tesorero y el revisor.</p>
+      {propios.length > 0 && (
+        <ul className="pagos-ficha">
+          {propios.map((pr) => {
+            const e = estadoPrestamo(db, pr);
+            return (
+              <li key={pr.id}>
+                <div className="fila-plana">
+                  <div>
+                    <p className="fila-titulo">{pr.tipo === 'prestamo' ? 'Préstamo' : 'Ayuda'} · {fecha(pr.fecha)}</p>
+                    <p className="fila-sub">
+                      {pr.tipo === 'prestamo'
+                        ? `${pr.cuotas} ${pr.cuotas === 1 ? 'cuota' : 'cuotas'} de ${pesos(e.cuota)} desde ${periodoLargo(pr.primeraCuota)} · devolvió ${pesos(e.devuelto)}`
+                        : 'No se devuelve'}
+                      {pr.detalle ? ` · ${pr.detalle}` : ''}
+                    </p>
+                    {pr.tipo === 'prestamo' && (
+                      <p className="fila-sub">{e.saldo <= 0 ? <strong>Devuelto completo</strong>
+                        : <>Falta <strong>{pesos(e.saldo)}</strong>{e.atrasado > 0
+                          ? <span className="marca"> · atrasado {pesos(e.atrasado)}</span> : ' · al día'}</>}</p>
+                    )}
+                  </div>
+                  <p className="monto">{pesos(pr.monto)}</p>
+                </div>
+                {puede && pr.tipo === 'prestamo' && e.saldo > 0 && devolviendo !== pr.id && (
+                  <button type="button" className="enlace anular-enlace" onClick={() => abrirDevolucion(pr)}>Registrar devolución</button>
+                )}
+                {devolviendo === pr.id && (
+                  <div className="anular">
+                    <div className="en-linea">
+                      <div className="campo-pesos"><span aria-hidden="true">$</span>
+                        <input aria-label="Monto devuelto" inputMode="numeric" value={dev.monto}
+                          onChange={(ev) => setDev({ ...dev, monto: ev.target.value })} />
+                      </div>
+                      <select aria-label="Medio de la devolución" value={dev.medio} onChange={(ev) => setDev({ ...dev, medio: ev.target.value })}>
+                        <option value="efectivo">Efectivo</option>
+                        <option value="transferencia">Transferencia</option>
+                        <option value="billetera">Billetera</option>
+                      </select>
+                    </div>
+                    <input aria-label="Fecha de la devolución" type="date" value={dev.fecha} onChange={(ev) => setDev({ ...dev, fecha: ev.target.value })} />
+                    <div className="acciones">
+                      <button type="button" className="btn" onClick={() => devolver(pr)}>Registrar</button>
+                      <button type="button" className="btn secundario" onClick={() => setDevolviendo(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {puede && !nuevo && (
+        <button type="button" className="btn secundario" onClick={() => { setNuevo(vacio); setMsj(''); setError(''); }}>
+          Nuevo préstamo o ayuda</button>
+      )}
+      {puede && nuevo && (
+        <form className="prestamo-nuevo" onSubmit={guardar}>
+          <div className="segmento">
+            {[['prestamo', 'Préstamo (se devuelve)'], ['ayuda', 'Ayuda (no se devuelve)']].map(([k, et]) => (
+              <label key={k} className={nuevo.tipo === k ? 'activo' : ''}>
+                <input type="radio" name={`tipo-pr-${p.id}`} value={k} checked={nuevo.tipo === k} onChange={campo('tipo')} />{et}
+              </label>
+            ))}
+          </div>
+          <div className="en-linea">
+            <div className="campo-pesos"><span aria-hidden="true">$</span>
+              <input aria-label="Monto entregado" inputMode="numeric" placeholder="Monto" value={nuevo.monto} onChange={campo('monto')} />
+            </div>
+            <select aria-label="Cómo se entregó" value={nuevo.medio} onChange={campo('medio')}>
+              <option value="efectivo">Efectivo</option>
+              <option value="transferencia">Transferencia</option>
+              <option value="billetera">Billetera</option>
+            </select>
+          </div>
+          <label className="et" htmlFor={`pr-fecha-${p.id}`}>Fecha de entrega</label>
+          <input id={`pr-fecha-${p.id}`} type="date" value={nuevo.fecha} onChange={campo('fecha')} />
+          {nuevo.tipo === 'prestamo' && (
+            <>
+              <div className="en-linea">
+                <div>
+                  <label className="et" htmlFor={`pr-cuotas-${p.id}`}>Cuotas</label>
+                  <input id={`pr-cuotas-${p.id}`} inputMode="numeric" value={nuevo.cuotas} onChange={campo('cuotas')} />
+                </div>
+                <div>
+                  <label className="et" htmlFor={`pr-desde-${p.id}`}>Primera cuota</label>
+                  <input id={`pr-desde-${p.id}`} type="month" value={nuevo.primeraCuota} onChange={campo('primeraCuota')} />
+                </div>
+              </div>
+              {montoNuevo > 0 && cuotasNuevo >= 1 && (
+                <p className="fila-sub">{cuotasNuevo} {cuotasNuevo === 1 ? 'cuota' : 'cuotas'} de {pesos(Math.round(montoNuevo / cuotasNuevo))}
+                  {nuevo.primeraCuota ? `, desde ${periodoLargo(nuevo.primeraCuota)}` : ''}.</p>
+              )}
+            </>
+          )}
+          <input aria-label="Detalle" placeholder="Detalle (opcional): acta, tenida en que se aprobó…" value={nuevo.detalle}
+            onChange={campo('detalle')} />
+          <div className="acciones">
+            <button className="btn" type="submit">Registrar</button>
+            <button type="button" className="btn secundario" onClick={() => setNuevo(null)}>Cancelar</button>
+          </div>
+        </form>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {msj && <p className="ok" role="status">{msj}</p>}
+    </div>
+  );
+}
+
 function PagosDeLaFicha({ db, p }) {
   const [anulando, setAnulando] = useState(null);
   const [motivo, setMotivo] = useState('');
@@ -570,6 +723,7 @@ export function Ficha({ personaId, onCerrar }) {
       </form>
       <DerechosDeLaFicha db={db} p={p} />
       <PagosDeLaFicha db={db} p={p} />
+      <PrestamosDeLaFicha db={db} p={p} />
       {db.esAdmin && p.estado !== 'candidato' && (
         <div className="mini">
           <h3>Accesos en la app</h3>
@@ -830,8 +984,11 @@ export function Tesoro() {
           <div><dt>{db.apertura.fecha > '2001' ? `Cobrado desde el ${fecha(db.apertura.fecha)}` : 'Cobrado'}</dt><dd>{pesos(pos.cobrado)}</dd></div>
           <div><dt>Depositado en la Gran Tesorería</dt><dd>−{pesos(pos.depositado)}</dd></div>
           <div><dt>Gastos del taller</dt><dd>−{pesos(pos.gastos)}</dd></div>
+          {pos.prestado > 0 && <div><dt>Préstamos y ayudas entregados</dt><dd>−{pesos(pos.prestado)}</dd></div>}
+          {pos.devuelto > 0 && <div><dt>Devoluciones de préstamos</dt><dd>+{pesos(pos.devuelto)}</dd></div>}
           <div className="total"><dt>En tu poder</dt><dd>{pesos(pos.enPoder)}</dd></div>
         </dl>
+        {pos.prestamosACobrar > 0 && <p className="fila-sub">Préstamos a cobrar: {pesos(pos.prestamosACobrar)}</p>}
       </section>
       <Planilla />
       <form className="mini" onSubmit={guardar}>

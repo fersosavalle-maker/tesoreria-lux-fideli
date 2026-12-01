@@ -87,7 +87,7 @@ export function conceptoDePago(db, pago) {
     if (!c || c.periodo) continue;
     const nombre = etiquetaCargo(c);
     const minuscula = nombre.charAt(0).toLowerCase() + nombre.slice(1);
-    if (['iniciacion', 'aumento_salario', 'exaltacion'].includes(c.concepto)) {
+    if (['iniciacion', 'aumento_salario', 'exaltacion'].includes(c.concepto) && c.capitas > 1) {
       partes.push(`${minuscula} (${Math.round(i.capitas * 100) / 100} de ${c.capitas} cápitas a ${pesos(c.valorCongelado)})`);
     } else {
       const total = Math.round(c.capitas * (c.valorCongelado || 0));

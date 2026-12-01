@@ -284,6 +284,44 @@ export function registrarGasto(db, { concepto, monto, fecha }) {
   db.gastos.push({ id: nuevoId('gs'), concepto, monto: Math.round(monto), fecha });
 }
 
+// Préstamo: cuota, cuánto devolvió, cuánto falta y si está atrasado (las cuotas vencen mes a mes desde la primera)
+export function estadoPrestamo(db, pr) {
+  const devuelto = (db.devoluciones || []).filter((d) => d.prestamoId === pr.id).reduce((s, d) => s + d.monto, 0);
+  if (pr.tipo !== 'prestamo' || !pr.cuotas || !pr.primeraCuota) {
+    return { devuelto, saldo: 0, cuota: 0, vencidas: 0, pagadas: 0, atrasado: 0 };
+  }
+  const cuota = Math.round(pr.monto / pr.cuotas);
+  const [a0, m0] = pr.primeraCuota.split('-').map(Number);
+  const [a1, m1] = db.hoy.split('-').map(Number);
+  const vencidas = Math.max(0, Math.min(pr.cuotas, (a1 - a0) * 12 + (m1 - m0) + 1));
+  const esperado = vencidas >= pr.cuotas ? pr.monto : vencidas * cuota;
+  return { devuelto, saldo: pr.monto - devuelto, cuota, vencidas,
+    pagadas: devuelto >= pr.monto ? pr.cuotas : Math.floor(devuelto / cuota), atrasado: Math.max(0, esperado - devuelto) };
+}
+
+export function registrarPrestamo(db, { personaId, tipo, monto, fecha = db.hoy, medio = 'efectivo', cuotas = null,
+  primeraCuota = null, detalle = '' }) {
+  if (!['prestamo', 'ayuda'].includes(tipo)) throw new Error('Tipo no válido');
+  if (!(monto > 0)) throw new Error('Indicá el monto');
+  if (tipo === 'prestamo' && (!(cuotas >= 1 && cuotas <= 60) || !primeraCuota)) {
+    throw new Error('Un préstamo necesita la cantidad de cuotas y el mes de la primera');
+  }
+  const pr = { id: nuevoId('pr'), personaId, tipo, monto: Math.round(monto), fecha, medio,
+    cuotas: tipo === 'prestamo' ? cuotas : null, primeraCuota: tipo === 'prestamo' ? primeraCuota : null, detalle: detalle.trim() };
+  db.prestamos.push(pr);
+  return pr;
+}
+
+export function registrarDevolucion(db, { prestamoId, monto, fecha = db.hoy, medio = 'efectivo' }) {
+  const pr = db.prestamos.find((x) => x.id === prestamoId);
+  if (!pr || pr.tipo !== 'prestamo') throw new Error('Una ayuda no se devuelve');
+  const { saldo } = estadoPrestamo(db, pr);
+  if (Math.round(monto) > saldo) throw new Error(`La devolución supera lo que falta del préstamo (faltan $${saldo.toLocaleString('es-AR')})`);
+  const d = { id: nuevoId('dv'), prestamoId, monto: Math.round(monto), fecha, medio };
+  db.devoluciones.push(d);
+  return d;
+}
+
 export function posicion(db) {
   const desde = db.apertura.fecha;
   const suma = (arr) => arr.reduce((s, x) => s + x.monto, 0);
@@ -291,9 +329,13 @@ export function posicion(db) {
   const depositado = suma(db.movimientos.filter((m) => m.tipo === 'deposito' && m.fecha >= desde));
   const debitado = suma(db.movimientos.filter((m) => m.tipo === 'debito' && m.fecha >= desde));
   const gastos = suma(db.gastos.filter((g) => g.fecha >= desde));
+  const prestado = suma((db.prestamos || []).filter((p) => p.fecha >= desde));
+  const devuelto = suma((db.devoluciones || []).filter((d) => d.fecha >= desde));
+  const prestamosACobrar = (db.prestamos || []).filter((p) => p.tipo === 'prestamo')
+    .reduce((s, p) => s + estadoPrestamo(db, p).saldo, 0);
   return {
-    cobrado, depositado, gastos,
-    enPoder: db.apertura.enPoder + cobrado - depositado - gastos,
+    cobrado, depositado, gastos, prestado, devuelto, prestamosACobrar,
+    enPoder: db.apertura.enPoder + cobrado - depositado - gastos - prestado + devuelto,
     saldoGT: db.apertura.saldoGT + depositado - debitado,
   };
 }
@@ -326,10 +368,10 @@ function comprobanteDeEjemplo(nombre) {
 
 export function crearDemo() {
   secuencia = 0;
-  const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
+  const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [], prestamos: [], devoluciones: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
     valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [], solicitudes: [],
-    aranceles: ARANCELES, tieneDerechos: true,
+    aranceles: ARANCELES, tieneDerechos: true, tienePrestamos: true,
     ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
       efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',
@@ -395,6 +437,12 @@ export function crearDemo() {
       creado: '2026-11-28T14:10:00Z', estado: 'pendiente', atendida: null, mailEstado: 'enviado' });
   }
   registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
+  // un préstamo de ejemplo en 6 cuotas, con dos devueltas
+  const gimenez = db.personas.find((p) => p.apellido === 'GIMÉNEZ');
+  const pr = registrarPrestamo(db, { personaId: gimenez.id, tipo: 'prestamo', monto: 300000, fecha: '2026-09-10',
+    medio: 'transferencia', cuotas: 6, primeraCuota: '2026-10', detalle: 'Aprobado en tenida del 08/09/2026' });
+  registrarDevolucion(db, { prestamoId: pr.id, monto: 50000, fecha: '2026-10-06' });
+  registrarDevolucion(db, { prestamoId: pr.id, monto: 50000, fecha: '2026-11-04' });
   registrarGasto(db, { concepto: 'Artículos de librería', monto: 8500, fecha: '2026-11-26' });
   return db;
 }

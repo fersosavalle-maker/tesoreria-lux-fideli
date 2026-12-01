@@ -163,3 +163,36 @@ test('demo: derechos y aranceles, cobrados ahora o como deuda, y el concepto del
   assert.equal(conceptoDePago(db, db.pagos.find((p) => p.id === parcial.pago)), 'Diploma ($10.000 de $30.000)');
   assert.throws(() => registrarCargo(db, { personaId: navarro.id, concepto: 'otro', detalle: ' ', capitas: 1, valor: 1 }), /Falta el concepto/);
 });
+
+test('demo: préstamo en cuotas, devoluciones, atraso y lo que tiene el tesorero', async () => {
+  const { estadoPrestamo, posicion, registrarPrestamo, registrarDevolucion } = await import('../src/datos/demo.js');
+  const db = crearDemo(); // hoy: 30/11/2026; trae un préstamo de $300.000 en 6 cuotas desde octubre, con 2 devueltas
+  const ej = db.prestamos[0];
+  assert.deepEqual(estadoPrestamo(db, ej), { devuelto: 100000, saldo: 200000, cuota: 50000, vencidas: 2, pagadas: 2, atrasado: 0 });
+  const antes = posicion(db);
+  const navarro = db.personas.find((p) => p.apellido === 'NAVARRO');
+  const pr = registrarPrestamo(db, { personaId: navarro.id, tipo: 'prestamo', monto: 100000, fecha: '2026-09-01',
+    cuotas: 4, primeraCuota: '2026-10' });
+  assert.equal(estadoPrestamo(db, pr).atrasado, 50000); // vencieron octubre y noviembre, no devolvió nada
+  assert.equal(posicion(db).enPoder, antes.enPoder - 100000);
+  assert.equal(posicion(db).prestamosACobrar, antes.prestamosACobrar + 100000);
+  registrarDevolucion(db, { prestamoId: pr.id, monto: 50000 });
+  assert.equal(estadoPrestamo(db, pr).atrasado, 0);
+  assert.equal(posicion(db).enPoder, antes.enPoder - 50000);
+  assert.throws(() => registrarDevolucion(db, { prestamoId: pr.id, monto: 60000 }), /supera lo que falta/);
+  assert.throws(() => registrarPrestamo(db, { personaId: navarro.id, tipo: 'prestamo', monto: 1000 }), /cantidad de cuotas/);
+  const ayuda = registrarPrestamo(db, { personaId: navarro.id, tipo: 'ayuda', monto: 20000 });
+  assert.throws(() => registrarDevolucion(db, { prestamoId: ayuda.id, monto: 1000 }), /no se devuelve/);
+});
+
+test('armar: préstamos y devoluciones de la base', () => {
+  const base = armarBase({ tienePrestamos: true,
+    prestamos: [{ id: 'p1', beneficiario_persona_id: 'x', tipo: 'prestamo', monto: '300000.00', fecha: '2026-12-01', medio: 'transferencia',
+      cuotas: 6, primera_cuota: '2027-01-01', detalle: null, acta: 'Acta 12', anulado: false }],
+    devoluciones: [{ id: 'd1', prestamo_id: 'p1', monto: '50000', fecha: '2027-01-05', medio: 'efectivo', anulado: false },
+      { id: 'd2', prestamo_id: 'p1', monto: '1', fecha: '2027-01-05', anulado: true }] }, 'u1', '2026-12-01');
+  assert.deepEqual(base.prestamos[0], { id: 'p1', personaId: 'x', texto: '', tipo: 'prestamo', monto: 300000, fecha: '2026-12-01',
+    medio: 'transferencia', cuotas: 6, primeraCuota: '2027-01', detalle: 'Acta 12' });
+  assert.equal(base.devoluciones.length, 1);
+  assert.equal(base.tienePrestamos, true);
+});
