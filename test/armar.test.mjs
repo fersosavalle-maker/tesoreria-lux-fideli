@@ -142,3 +142,24 @@ test('demo: los exentos no reciben avisos', async () => {
   cobrarEfectivo(db, exento.id, 10000);
   assert.equal(db.avisos.filter((a) => a.personaId === exento.id).length, 0);
 });
+
+test('demo: derechos y aranceles, cobrados ahora o como deuda, y el concepto del recibo', async () => {
+  const { registrarCargo, estadoCuenta } = await import('../src/datos/demo.js');
+  const { conceptoDePago, etiquetaCargo } = await import('../src/datos/formato.js');
+  const db = crearDemo();
+  const navarro = db.personas.find((p) => p.apellido === 'NAVARRO'); // debe 2 cápitas
+  const r = registrarCargo(db, { personaId: navarro.id, concepto: 'arancel', detalle: 'Plancha de Pase y Quite',
+    capitas: 1, valor: 94413, cobrado: 94413, medio: 'transferencia' });
+  const pago = db.pagos.find((p) => p.id === r.pago);
+  assert.equal(conceptoDePago(db, pago), 'Plancha de Pase y Quite');
+  assert.equal(estadoCuenta(db, navarro.id).capitasAdeudadas, 2);
+  assert.equal(estadoCuenta(db, navarro.id).derechosPesos, 0);
+  const d = registrarCargo(db, { personaId: navarro.id, concepto: 'exaltacion', detalle: 'Exaltación', capitas: 7, valor: 45000 });
+  assert.equal(d.pago, null);
+  assert.equal(estadoCuenta(db, navarro.id).derechosPesos, 315000);
+  assert.equal(etiquetaCargo(db.cargos.find((c) => c.id === d.cargo)), 'Derecho de exaltación');
+  const parcial = registrarCargo(db, { personaId: navarro.id, concepto: 'otro', detalle: 'Diploma', capitas: 1, valor: 30000,
+    cobrado: 10000 });
+  assert.equal(conceptoDePago(db, db.pagos.find((p) => p.id === parcial.pago)), 'Diploma ($10.000 de $30.000)');
+  assert.throws(() => registrarCargo(db, { personaId: navarro.id, concepto: 'otro', detalle: ' ', capitas: 1, valor: 1 }), /Falta el concepto/);
+});

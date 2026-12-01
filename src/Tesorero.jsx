@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { estadoCuenta, mesesDelAnio, pendienteDeCargo, posicion, rolActivo } from './datos/demo.js';
-import { MESES, capitas, fecha, periodoLargo, pesos } from './datos/formato.js';
+import { cargoVigente, estadoCuenta, mesesDelAnio, pendienteDeCargo, posicion, rolActivo, valorCapita } from './datos/demo.js';
+import { MESES, capitas, etiquetaCargo, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -292,6 +292,129 @@ export function Hermanos({ abrirFicha }) {
 
 const ESTADO_PAGO = { aprobado: 'Aprobado', rechazado: 'Rechazado', anulado: 'Anulado' };
 
+// Derechos de la logia (en cápitas, congeladas al valor del día) y aranceles de la Gran Logia que se cobran por hermano
+const DERECHOS = [['aumento_salario', 'Aumento de salario', 5], ['exaltacion', 'Exaltación', 7]];
+const NO_POR_HERMANO = new Set(['Cuota Gran Logia', 'Cápita Social', 'Estudios Superiores', 'Menores de 25 años',
+  'Cápita Locación', 'Iniciación', 'Ascenso', 'Exaltación', 'Duplicado de Carta Constitutiva']);
+
+function DerechosDeLaFicha({ db, p }) {
+  const [opcion, setOpcion] = useState('');
+  const [detalle, setDetalle] = useState('');
+  const [monto, setMonto] = useState('');
+  const [cobro, setCobro] = useState('ahora');
+  const [cobrado, setCobrado] = useState('');
+  const [medio, setMedio] = useState('efectivo');
+  const [msj, setMsj] = useState('');
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  if (!db.tieneDerechos || db.rol !== 'tesorero') return null;
+  const aranceles = (db.aranceles || []).filter((a) => !NO_POR_HERMANO.has(a.concepto))
+    .sort((a, b) => a.concepto.localeCompare(b.concepto, 'es'));
+  const vc = valorCapita(db) || 0;
+  const derecho = DERECHOS.find(([k]) => `d:${k}` === opcion);
+  const arancel = aranceles.find((a) => `a:${a.concepto}` === opcion);
+  const importe = derecho ? derecho[2] * vc : Math.round(Number(String(monto).replace(/\D/g, '')) || 0);
+  const pendientes = db.cargos.filter((c) => c.personaId === p.id && !c.periodo && cargoVigente(db, c)
+    && pendienteDeCargo(db, c) > 1e-6);
+  const elegir = (v) => {
+    setOpcion(v); setError(''); setMsj('');
+    const a = aranceles.find((x) => `a:${x.concepto}` === v);
+    setMonto(a ? String(a.monto) : '');
+    setDetalle('');
+    setCobrado('');
+  };
+  const guardar = async (ev) => {
+    ev.preventDefault();
+    if (!opcion) return setError('Elegí el concepto.');
+    if (opcion === 'otro' && !detalle.trim()) return setError('Escribí el concepto (por ejemplo, Diploma).');
+    if (!importe) return setError('Indicá el importe.');
+    const cob = cobro === 'ahora' ? (Math.round(Number(String(cobrado).replace(/\D/g, ''))) || importe) : null;
+    if (cob != null && cob > importe) return setError('Lo cobrado no puede superar el importe.');
+    setGuardando(true);
+    try {
+      await hacer('registrarCargo', {
+        personaId: p.id,
+        concepto: derecho ? derecho[0] : arancel ? 'arancel' : 'otro',
+        detalle: derecho ? derecho[1] : arancel ? arancel.concepto : detalle.trim(),
+        capitas: derecho ? derecho[2] : 1,
+        valor: derecho ? vc : importe,
+        cobrado: cob, medio,
+      });
+      setError(''); setOpcion(''); setMonto(''); setDetalle(''); setCobrado('');
+      setMsj(cob != null ? `Registrado y cobrado (${pesos(cob)}). El recibo queda en «Mis pagos» del hermano.`
+        : 'Registrado como deuda: el hermano lo ve en su cuenta.');
+    } catch (err) { setError(err.message); } finally { setGuardando(false); }
+  };
+  return (
+    <form className="mini" onSubmit={guardar}>
+      <h3>Derechos y aranceles</h3>
+      {pendientes.length > 0 && (
+        <ul className="pendientes-ld">
+          {pendientes.map((c) => (
+            <li key={c.id}><span>{etiquetaCargo(c)}</span>
+              <strong>{pesos(Math.round(pendienteDeCargo(db, c) * (c.valorCongelado || vc)))} pendiente</strong></li>
+          ))}
+        </ul>
+      )}
+      <select aria-label="Concepto" value={opcion} onChange={(ev) => elegir(ev.target.value)}>
+        <option value="">Elegí el concepto…</option>
+        <optgroup label="Derechos de la logia (en cápitas)">
+          {DERECHOS.map(([k, et, n]) => <option key={k} value={`d:${k}`}>{et} · {n} cápitas</option>)}
+        </optgroup>
+        <optgroup label="Gran Logia">
+          {aranceles.map((a) => <option key={a.concepto} value={`a:${a.concepto}`}>{a.concepto}</option>)}
+        </optgroup>
+        <option value="otro">Otro concepto (diploma, etc.)</option>
+      </select>
+      {opcion === 'otro' && (
+        <input aria-label="Concepto" placeholder="Concepto (por ejemplo, Diploma)" value={detalle}
+          onChange={(ev) => setDetalle(ev.target.value)} />
+      )}
+      {derecho && (
+        <p className="fila-sub">{derecho[2]} cápitas × {pesos(vc)} = <strong>{pesos(importe)}</strong>. Queda congelado a ese valor.</p>
+      )}
+      {(arancel || opcion === 'otro') && (
+        <>
+          <div className="campo-pesos"><span aria-hidden="true">$</span>
+            <input aria-label="Importe" inputMode="numeric" value={monto} onChange={(ev) => setMonto(ev.target.value)} />
+          </div>
+          {arancel?.vigenteHasta && arancel.vigenteHasta < db.hoy && (
+            <p className="fila-sub marca">Es el último valor cargado de la Gran Logia (vigente hasta el {fecha(arancel.vigenteHasta)}):
+              confirmalo antes de cobrar.</p>
+          )}
+        </>
+      )}
+      {opcion && (
+        <>
+          <div className="segmento">
+            {[['ahora', 'Lo pagó ahora'], ['deuda', 'Queda como deuda']].map(([k, et]) => (
+              <label key={k} className={cobro === k ? 'activo' : ''}>
+                <input type="radio" name="cobro-derecho" value={k} checked={cobro === k} onChange={() => setCobro(k)} />{et}
+              </label>
+            ))}
+          </div>
+          {cobro === 'ahora' && (
+            <div className="en-linea">
+              <select aria-label="Medio" value={medio} onChange={(ev) => setMedio(ev.target.value)}>
+                <option value="efectivo">Efectivo</option>
+                <option value="transferencia">Transferencia</option>
+                <option value="billetera">Billetera</option>
+              </select>
+              <div className="campo-pesos"><span aria-hidden="true">$</span>
+                <input aria-label="Monto cobrado" inputMode="numeric" placeholder={String(importe || '')} value={cobrado}
+                  onChange={(ev) => setCobrado(ev.target.value)} />
+              </div>
+            </div>
+          )}
+          <button className="btn" type="submit" disabled={guardando}>{guardando ? 'Guardando…' : 'Registrar'}</button>
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {msj && <p className="ok" role="status">{msj}</p>}
+    </form>
+  );
+}
+
 // Pagos del hermano en su ficha, con la anulación de un pago aprobado por error (por ejemplo, aprobado dos veces)
 function PagosDeLaFicha({ db, p }) {
   const [anulando, setAnulando] = useState(null);
@@ -445,6 +568,7 @@ export function Ficha({ personaId, onCerrar }) {
           <button className="btn" type="submit">Registrar</button>
         </div>
       </form>
+      <DerechosDeLaFicha db={db} p={p} />
       <PagosDeLaFicha db={db} p={p} />
       {db.esAdmin && p.estado !== 'candidato' && (
         <div className="mini">

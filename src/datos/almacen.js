@@ -51,6 +51,7 @@ const DEMO = {
   guardarValor: (a) => demo.guardarValor(estado.db, a),
   solicitarLibreDeuda: (a) => demo.solicitarLibreDeuda(estado.db, a),
   anularPago: (id, motivo) => demo.anularPago(estado.db, id, motivo),
+  registrarCargo: (a) => demo.registrarCargo(estado.db, a),
   atenderSolicitud: (id) => demo.atenderSolicitud(estado.db, id),
   quitarRol: (userId, rol) => demo.quitarRol(estado.db, userId, rol),
   registrarMovimiento: (a) => demo.registrarMovimiento(estado.db, a),

@@ -1,7 +1,7 @@
 // Planilla .xlsx de la tesorería. Se arma en el navegador con lo mismo que el usuario ya ve en la app
 // (las reglas de la base deciden qué datos le llegan), así que no pasa por ningún servicio externo.
 import { estadoCuenta, mesesDelAnio, posicion, valorCapita } from './demo.js';
-import { GRADOS, MEDIOS, MESES_CORTOS } from './formato.js';
+import { GRADOS, MEDIOS, MESES_CORTOS, conceptoDePago } from './formato.js';
 
 const AZUL = 'FF1D3F8F';
 const PESOS = '"$"#,##0';
@@ -113,7 +113,7 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Grado', clave: 'grado', ancho: 12 },
     { titulo: 'Estado', clave: 'estado', ancho: 16 },
     { titulo: 'Cápitas adeudadas', clave: 'capitas', ancho: 11 },
-    { titulo: 'Derechos (valor congelado)', clave: 'derechos', ancho: 13, formato: PESOS },
+    { titulo: 'Derechos y aranceles', clave: 'derechos', ancho: 13, formato: PESOS },
     { titulo: 'Deuda al valor de hoy', clave: 'deuda', ancho: 13, formato: PESOS },
     { titulo: 'Saldo a favor', clave: 'favor', ancho: 12, formato: PESOS },
     { titulo: 'Pagos en revisión', clave: 'revision', ancho: 12, formato: PESOS },
@@ -146,6 +146,7 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Legajo', clave: 'legajo', ancho: 9 },
     { titulo: 'Hermano', clave: 'nombre', ancho: 30 },
     { titulo: 'Monto', clave: 'monto', ancho: 13, formato: PESOS },
+    { titulo: 'Concepto', clave: 'concepto', ancho: 40 },
     { titulo: 'Medio', clave: 'medio', ancho: 16 },
     { titulo: 'Estado', clave: 'estado', ancho: 13 },
     { titulo: 'Recibo N.º', clave: 'recibo', ancho: 16 },
@@ -154,12 +155,13 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Motivo (rechazo o anulación)', clave: 'motivo', ancho: 30 },
   ], pagos.map((p) => ({
     fecha: aFecha(p.fecha), legajo: persona(p.personaId)?.legajo ?? '', nombre: nombre(persona(p.personaId)),
-    monto: p.monto, medio: MEDIOS[p.medio] || p.medio, estado: ESTADO_PAGO[p.estado] || p.estado,
+    monto: p.monto, concepto: p.estado === 'aprobado' ? conceptoDePago(db, p) : '',
+    medio: MEDIOS[p.medio] || p.medio, estado: ESTADO_PAGO[p.estado] || p.estado,
     recibo: nroRecibo(p.recibo), op: p.nroOperacion || '', tercero: p.titular || '', motivo: p.motivo || '',
   })));
   if (pagos.length) {
     const t = hp.addRow({ nombre: 'Total aprobado', estado: 'Aprobado',
-      monto: { formula: `SUMIF(F2:F${pagos.length + 1},"Aprobado",D2:D${pagos.length + 1})`, result: suma(aprobados.map((p) => p.monto)) } });
+      monto: { formula: `SUMIF(G2:G${pagos.length + 1},"Aprobado",D2:D${pagos.length + 1})`, result: suma(aprobados.map((p) => p.monto)) } });
     t.font = { bold: true };
   }
 

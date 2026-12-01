@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { mesesDelAnio, pendienteDeCargo } from './datos/demo.js';
-import { MEDIOS, MESES, MESES_CORTOS, enLetras, fecha, periodoLargo, pesos } from './datos/formato.js';
+import { MEDIOS, MESES, MESES_CORTOS, conceptoDePago, enLetras, fecha, periodoLargo, pesos } from './datos/formato.js';
 
 export { GRADOS, MEDIOS } from './datos/formato.js';
 
@@ -53,29 +53,7 @@ export function GrillaAnio({ db, personaId }) {
   );
 }
 
-const unir = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs.at(-1));
-
-export function conceptoDePago(db, pago) {
-  const imps = db.imputaciones.filter((i) => i.pagoId === pago.id);
-  const partes = [];
-  const periodos = imps.map((i) => db.cargos.find((c) => c.id === i.cargoId)).filter((c) => c?.periodo);
-  if (periodos.length) {
-    const anios = [...new Set(periodos.map((c) => c.periodo.slice(0, 4)))];
-    const nombres = periodos.map((c) => MESES[Number(c.periodo.slice(5)) - 1]);
-    partes.push(`${periodos.length === 1 ? 'cápita' : 'cápitas'} de ${unir(nombres)} de ${anios.join(' y ')}`);
-  }
-  for (const i of imps) {
-    const c = db.cargos.find((x) => x.id === i.cargoId);
-    if (c && !c.periodo) {
-      const etiqueta = { iniciacion: 'derecho de iniciación', aumento_salario: 'derecho de aumento de salario',
-        exaltacion: 'derecho de exaltación' }[c.concepto] || 'derecho';
-      partes.push(`${etiqueta} (${Math.round(i.capitas * 100) / 100} de ${c.capitas} cápitas a ${pesos(c.valorCongelado)})`);
-    }
-  }
-  const aplicado = imps.reduce((s, i) => s + i.monto, 0);
-  if (pago.monto - aplicado > 0) partes.push(`${pesos(pago.monto - aplicado)} a cuenta de cápitas futuras`);
-  return unir(partes) || 'pago a cuenta';
-}
+export { conceptoDePago } from './datos/formato.js';
 
 export function Recibo({ db, pago }) {
   const persona = db.personas.find((p) => p.id === pago.personaId);

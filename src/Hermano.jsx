@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { estadoCuenta, valorCapita } from './datos/demo.js';
-import { capitas, fecha, pesos } from './datos/formato.js';
+import { cargoVigente, estadoCuenta, pendienteDeCargo, valorCapita } from './datos/demo.js';
+import { capitas, etiquetaCargo, fecha, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -135,6 +135,23 @@ function LibreDeuda({ db, yo, e }) {
   );
 }
 
+function DerechosPendientes({ db, yo }) {
+  const vc = valorCapita(db) || 0;
+  const lista = db.cargos.filter((c) => c.personaId === yo.id && !c.periodo && cargoVigente(db, c) && pendienteDeCargo(db, c) > 1e-6);
+  if (!lista.length) return null;
+  return (
+    <section className="bloque">
+      <h2>Derechos y aranceles pendientes</h2>
+      <ul className="pendientes-ld">
+        {lista.map((c) => (
+          <li key={c.id}><span>{etiquetaCargo(c)}</span>
+            <strong>{pesos(Math.round(pendienteDeCargo(db, c) * (c.valorCongelado || vc)))}</strong></li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Inicio() {
   const db = useBase();
   const yo = db.personas.find((p) => p.id === db.yo);
@@ -150,9 +167,10 @@ export function Inicio() {
       <section className={`estado ${debe ? 'con-deuda' : 'al-dia'}`} aria-live="polite">
         {debe ? (
           <>
-            <p className="estado-titulo">Debés {capitas(e.capitasAdeudadas)}</p>
+            <p className="estado-titulo">{e.capitasAdeudadas > 0 ? `Debés ${capitas(e.capitasAdeudadas)}` : 'Tenés derechos pendientes'}</p>
             <p className="estado-cifra">{pesos(e.deudaHoy)}</p>
-            <p className="estado-nota">al valor de hoy</p>
+            <p className="estado-nota">{e.capitasAdeudadas > 0 && e.derechosPesos > 0
+              ? `al valor de hoy, con ${pesos(e.derechosPesos)} de derechos y aranceles` : 'al valor de hoy'}</p>
           </>
         ) : (
           <>
@@ -169,6 +187,7 @@ export function Inicio() {
         <button className="btn claro" onClick={() => ir('pagar')}>Informar un pago</button>
       </section>
       <Avisos db={db} />
+      <DerechosPendientes db={db} yo={yo} />
       <section className="bloque">
         <h2>Tus cápitas de {db.hoy.slice(0, 4)}</h2>
         <GrillaAnio db={db} personaId={yo.id} />

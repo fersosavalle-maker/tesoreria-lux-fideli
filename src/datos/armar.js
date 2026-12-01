@@ -33,11 +33,13 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     cargos: (f.cargos || []).map((c) => ({
       id: c.id, personaId: c.persona_id, periodo: c.periodo ? c.periodo.slice(0, 7) : null, concepto: c.concepto,
       capitas: Number(c.capitas), valorCongelado: num(c.valor_congelado), anulado: c.anulado, creado: c.creado_en,
+      detalle: c.detalle || '',
     })),
     pagos: (f.pagos || []).map((p) => ({
       id: p.id, orden: p.creado_en, personaId: p.persona_id, fecha: p.fecha, monto: Number(p.monto), medio: p.medio,
       nroOperacion: p.nro_operacion || '', titular: p.titular_tercero || '', comprobante: p.comprobante_url || null,
       comprobanteRuta: p.comprobante || null, estado: p.estado, motivo: p.motivo || '', recibo: recibos.get(p.id) || null,
+      cargoId: p.cargo_id || null,
     })),
     imputaciones: (f.imputaciones || []).map((i) => ({
       pagoId: i.pago_id, cargoId: i.cargo_id, monto: Number(i.monto), valor: Number(i.valor_capita), capitas: Number(i.capitas),
@@ -62,6 +64,14 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
       id: s.id, personaId: s.persona_id, nota: s.nota || '', creado: s.creado_en, estado: s.estado,
       atendida: s.atendida_en || null, mailEstado: s.mail_estado,
     })),
+    // Catálogo de la Gran Logia: el último valor cargado de cada concepto
+    aranceles: Object.values((f.aranceles || []).reduce((m, a) => {
+      if (!m[a.concepto] || a.vigente_desde > m[a.concepto].vigenteDesde) {
+        m[a.concepto] = { concepto: a.concepto, monto: Number(a.monto), vigenteDesde: a.vigente_desde, vigenteHasta: a.vigente_hasta || null };
+      }
+      return m;
+    }, {})),
+    tieneDerechos: !(f.pagos || []).length || 'cargo_id' in f.pagos[0],
     sinApertura: !apertura,
     apertura: apertura
       ? { fecha: apertura.fecha, enPoder: Number(apertura.en_poder_tesorero), saldoGT: Number(apertura.saldo_gt) }

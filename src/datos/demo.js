@@ -3,6 +3,11 @@
 
 export const HOY = '2026-11-30';
 
+// Aranceles de la Gran Logia (Capital Federal), valores vigentes hasta el 31/10/2026
+const ARANCELES = [['Plancha de Pase y Quite', 94413], ['Pasaporte masónico', 86518], ['Regularización', 209705],
+  ['Dispensas', 59613], ['Afiliación', 46752], ['Ritual', 18000], ['Mandil de Aprendiz', 64000],
+  ['Mandil de Maestro', 74000], ['Túnica', 76000], ['Cuota Gran Logia', 34951]]
+  .map(([concepto, monto]) => ({ concepto, monto, vigenteDesde: '2026-08-01', vigenteHasta: '2026-10-31' }));
 const VALORES = [['2026-01', 33000], ['2026-02', 36000], ['2026-05', 38000], ['2026-08', 40000], ['2026-11', 45000]];
 
 // db.valores: [['2026-11', 45000], ...]; db.hoy: 'aaaa-mm-dd'. Sirve igual para la demo y para la base real.
@@ -48,9 +53,11 @@ export function imputar(db, personaId, fechaIso) {
   for (const pago of pagos) {
     let resto = restoDePago(db, pago);
     if (resto <= 0) continue;
+    // primero el cargo al que va dirigido el pago; después, lo más viejo primero
     const cargos = db.cargos
       .filter((c) => c.personaId === personaId && cargoVigente(db, c) && pendienteDeCargo(db, c) > 1e-6)
-      .sort((a, b) => (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
+      .sort((a, b) => (b.id === pago.cargoId) - (a.id === pago.cargoId)
+        || (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
     for (const cargo of cargos) {
       if (resto <= 0) break;
       const valor = cargo.valorCongelado || valorCapita(db, fechaIso);
@@ -116,10 +123,10 @@ export function mesesDelAnio(db, personaId, anio = db.hoy.slice(0, 4)) {
 
 // ---------- Acciones ----------
 
-export function informarPago(db, { personaId, monto, fecha, medio, nroOperacion, titular, comprobante, cargadoPor }) {
+export function informarPago(db, { personaId, monto, fecha, medio, nroOperacion, titular, comprobante, cargadoPor, cargoId }) {
   const pago = { id: nuevoId('pg'), orden: secuencia, personaId, monto: Math.round(monto), fecha, medio,
     nroOperacion: nroOperacion || '', titular: titular || '', comprobante: comprobante || null,
-    estado: 'pendiente', motivo: '', recibo: null, cargadoPor: cargadoPor || personaId };
+    estado: 'pendiente', motivo: '', recibo: null, cargadoPor: cargadoPor || personaId, cargoId: cargoId || null };
   db.pagos.push(pago);
   return pago;
 }
@@ -161,6 +168,26 @@ export function anularPago(db, pagoId, motivo) {
   avisar(db, pago.personaId, 'pago_anulado', 'Pago anulado',
     `La tesorería anuló el registro de tu pago de $${pago.monto.toLocaleString('es-AR')} del ${d}/${m}/${a}${recibo}: ${pago.motivo}. Tu cuenta ya está corregida en la app.`);
   return pago;
+}
+
+// Derecho (aumento de salario, exaltación: en cápitas congeladas) o arancel en pesos; cobrado ahora o como deuda
+export function registrarCargo(db, { personaId, concepto, detalle, capitas, valor, cobrado = null, medio = 'efectivo',
+  fecha = db.hoy, nroOperacion = '' }) {
+  if (!['aumento_salario', 'exaltacion', 'arancel', 'otro'].includes(concepto)) throw new Error('Concepto no válido');
+  if (!detalle?.trim()) throw new Error('Falta el concepto');
+  if (!(capitas > 0) || !(valor > 0)) throw new Error('Falta el importe');
+  if (cobrado != null && cobrado > Math.round(capitas * valor)) throw new Error('Lo cobrado supera el importe del concepto');
+  const cargo = { id: nuevoId('cg'), personaId, periodo: null, concepto, detalle: detalle.trim(), capitas,
+    valorCongelado: valor, anulado: false, creado: `${db.hoy}T15:00:00Z` };
+  db.cargos.push(cargo);
+  let pago = null;
+  if (cobrado != null) {
+    pago = informarPago(db, { personaId, monto: cobrado, fecha, medio, nroOperacion, cargadoPor: 'tesorero', cargoId: cargo.id });
+    aprobar(db, pago.id);
+  } else {
+    imputar(db, personaId, db.hoy); // si tenía saldo a favor, se aplica
+  }
+  return { cargo: cargo.id, pago: pago?.id || null, recibo: pago?.recibo || null };
 }
 
 export function cobrarEfectivo(db, personaId, monto, fechaIso = db.hoy) {
@@ -302,6 +329,7 @@ export function crearDemo() {
   const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
     valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [], solicitudes: [],
+    aranceles: ARANCELES, tieneDerechos: true,
     ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
       efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',

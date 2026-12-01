@@ -63,3 +63,38 @@ export function enLetras(numero) {
 
 export const GRADOS = ['Candidato', 'Aprendiz', 'Compañero', 'Maestro'];
 export const MEDIOS = { billetera: 'Billetera', transferencia: 'Transferencia', efectivo: 'Efectivo', traspaso: 'Tesorero anterior' };
+
+export const unir = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs.at(-1));
+
+// Nombre de un cargo que no es cápita mensual
+export function etiquetaCargo(c) {
+  return { iniciacion: 'Derecho de iniciación', aumento_salario: 'Derecho de aumento de salario',
+    exaltacion: 'Derecho de exaltación', saldo_inicial: 'Saldo inicial' }[c.concepto] || c.detalle || 'Otro concepto';
+}
+
+// Concepto del recibo: qué cubrió el pago, según sus imputaciones
+export function conceptoDePago(db, pago) {
+  const imps = db.imputaciones.filter((i) => i.pagoId === pago.id);
+  const partes = [];
+  const periodos = imps.map((i) => db.cargos.find((c) => c.id === i.cargoId)).filter((c) => c?.periodo);
+  if (periodos.length) {
+    const anios = [...new Set(periodos.map((c) => c.periodo.slice(0, 4)))];
+    const nombres = periodos.map((c) => MESES[Number(c.periodo.slice(5)) - 1]);
+    partes.push(`${periodos.length === 1 ? 'cápita' : 'cápitas'} de ${unir(nombres)} de ${anios.join(' y ')}`);
+  }
+  for (const i of imps) {
+    const c = db.cargos.find((x) => x.id === i.cargoId);
+    if (!c || c.periodo) continue;
+    const nombre = etiquetaCargo(c);
+    const minuscula = nombre.charAt(0).toLowerCase() + nombre.slice(1);
+    if (['iniciacion', 'aumento_salario', 'exaltacion'].includes(c.concepto)) {
+      partes.push(`${minuscula} (${Math.round(i.capitas * 100) / 100} de ${c.capitas} cápitas a ${pesos(c.valorCongelado)})`);
+    } else {
+      const total = Math.round(c.capitas * (c.valorCongelado || 0));
+      partes.push(i.monto < total ? `${nombre} (${pesos(i.monto)} de ${pesos(total)})` : nombre);
+    }
+  }
+  const aplicado = imps.reduce((s, i) => s + i.monto, 0);
+  if (pago.monto - aplicado > 0) partes.push(`${pesos(pago.monto - aplicado)} a cuenta de cápitas futuras`);
+  return unir(partes) || 'pago a cuenta';
+}

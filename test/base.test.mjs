@@ -519,3 +519,57 @@ test('exentos: no reciben avisos ni en la app ni por mail', async () => {
   await db.query(`insert into public.avisos (persona_id, tipo, titulo, texto) values ($1, 'prueba', 'Prueba', 'x')`, [P.a]);
   assert.equal((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.a])).rows[0].n, 1);
 });
+
+const registrarCargo = (db, uid, persona, concepto, detalle, capitas, valor, cobrado = null, medio = null) =>
+  como(db, uid, `select * from public.registrar_cargo($1, $2, $3, $4, $5, $6, $7, '2026-12-01')`,
+    [persona, concepto, detalle, capitas, valor, cobrado, medio]).then((r) => r.rows[0]);
+
+test('derechos y aranceles: cobrado en el momento va a ese concepto, con recibo, aunque deba cápitas', async () => {
+  const db = await nuevaBase(); // B debe octubre y noviembre
+  const r = await registrarCargo(db, U.tes, P.b, 'arancel', 'Plancha de pase y quite', 1, 94413, 94413, 'transferencia');
+  assert.ok(r.cargo && r.pago);
+  const e = await estado(db, U.tes, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 2); // las cápitas siguen igual
+  assert.equal(Number(e.derechos_congelados_pesos), 0); // el arancel quedó pago
+  assert.equal(Number(e.saldo_a_favor), 0);
+  const imp = (await db.query(`select cargo_id from public.imputaciones where pago_id = $1`, [r.pago])).rows;
+  assert.deepEqual(imp.map((i) => i.cargo_id), [r.cargo]);
+  assert.equal((await como(db, U.b, `select * from public.recibos where pago_id = $1`, [r.pago])).rows.length, 1);
+  // el hermano lo ve como suyo
+  assert.equal((await como(db, U.b, `select detalle from public.cargos where id = $1`, [r.cargo])).rows[0].detalle, 'Plancha de pase y quite');
+});
+
+test('derechos y aranceles: como deuda, en cápitas congeladas, y un pago general paga primero lo más viejo', async () => {
+  const db = await nuevaBase();
+  const r = await registrarCargo(db, U.tes, P.b, 'aumento_salario', 'Aumento de salario', 5, 45000);
+  assert.equal(r.pago, null);
+  let e = await estado(db, U.tes, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 2);
+  assert.equal(Number(e.derechos_congelados_pesos), 225000);
+  assert.equal(Number(e.deuda_hoy_pesos), 90000 + 225000);
+  const pago = await informar(db, U.b, P.b, 100000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  e = await estado(db, U.tes, P.b);
+  assert.equal(Number(e.capitas_adeudadas), 0); // primero las cápitas atrasadas
+  assert.equal(Number(e.derechos_congelados_pesos), 215000); // y lo que sobra, al derecho
+});
+
+test('derechos y aranceles: solo el tesorero los carga, con concepto, y el destino del pago no se cambia', async () => {
+  const db = await nuevaBase();
+  await assert.rejects(registrarCargo(db, U.b, P.b, 'arancel', 'Ritual', 1, 18000), /row-level security/);
+  await assert.rejects(registrarCargo(db, U.tes, P.b, 'capita', 'Cápita', 1, 45000), /Concepto no válido/);
+  await assert.rejects(registrarCargo(db, U.tes, P.b, 'otro', '  ', 1, 30000), /Falta el concepto/);
+  await assert.rejects(registrarCargo(db, U.tes, P.b, 'otro', 'Diploma', 1, 30000, 40000, 'efectivo'), /supera el importe/);
+  await assert.rejects(registrarCargo(db, U.tes, P.tes, 'otro', 'Diploma', 1, 30000, 30000, 'efectivo'), /propios pagos/);
+  const r = await registrarCargo(db, U.tes, P.b, 'otro', 'Diploma', 1, 30000);
+  // un pago de otro hermano no puede ir a ese cargo
+  await assert.rejects(como(db, U.a, `insert into public.pagos (persona_id, fecha, monto, medio, cargo_id) values ($1, '2026-12-01', 30000, 'efectivo', $2)`,
+    [P.a, r.cargo]), /no corresponde a un cargo de este hermano/);
+  const pago = (await como(db, U.b, `insert into public.pagos (persona_id, fecha, monto, medio, cargo_id) values ($1, '2026-12-01', 30000, 'efectivo', $2) returning id`,
+    [P.b, r.cargo])).rows[0].id;
+  await assert.rejects(como(db, U.tes, `update public.pagos set cargo_id = null where id = $1`, [pago]), /no se edita|no permitido/);
+  await assert.rejects(como(db, U.tes, `update public.pagos set cargo_id = null, estado = 'aprobado' where id = $1`, [pago]), /no se edita/);
+  await resolver(db, U.tes, pago, 'aprobado');
+  assert.equal(Number((await estado(db, U.tes, P.b)).derechos_congelados_pesos), 0); // fue al diploma, no a las cápitas
+  assert.equal(Number((await estado(db, U.tes, P.b)).capitas_adeudadas), 2);
+});

@@ -18,6 +18,7 @@ export function traducir(error) {
     return 'Todavía no se pueden mandar mails a esa dirección: falta configurar el correo de la app.';
   if (/expired|invalid.*(token|otp)|token.*invalid/i.test(m)) return 'El código no es válido o ya venció. Pedí uno nuevo.';
   if (/rate limit|too many|security purposes/i.test(m)) return 'Se pidieron demasiados links. Esperá unos minutos y probá de nuevo.';
+  if (/registrar_cargo/i.test(m) && /find|exist/i.test(m)) return 'Falta actualizar la base: corré el archivo 14 en Supabase.';
   if (/mail_tesoreria_check/i.test(m)) return 'El mail de la tesorería no parece válido.';
   if (/Failed to fetch|NetworkError/i.test(m)) return 'No hay conexión con la base. Revisá internet y probá de nuevo.';
   return m;
@@ -49,11 +50,13 @@ export async function cargar() {
   const desde = new Date(Date.now() - 60 * 864e5).toISOString();
   const avisos = await cliente.from('avisos').select('*').gte('creado_en', desde).order('creado_en', { ascending: false })
     .limit(500).then((r) => (r.error ? [] : r.data));
+  const aranceles = await cliente.from('aranceles_gl').select('concepto, monto, vigente_desde, vigente_hasta')
+    .then((r) => (r.error ? [] : r.data));
   const solicitudes = await cliente.from('solicitudes')
     .select('id, persona_id, tipo, nota, creado_en, estado, atendida_en, mail_estado')
     .order('creado_en', { ascending: false }).limit(300).then((r) => (r.error ? [] : r.data));
   const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes,
-    avisos, solicitudes },
+    avisos, solicitudes, aranceles },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -122,6 +125,13 @@ export const acciones = {
       actualizado_en: new Date().toISOString(), ...(a.tieneAvisos ? { avisos_mail: a.avisosMail } : {}),
       ...(a.tieneSolicitudes ? { mail_tesoreria: a.mailTesoreria?.trim().toLowerCase() || null } : {}),
     }).eq('id', 1).select('id'));
+  },
+  async registrarCargo({ personaId, concepto, detalle, capitas, valor, cobrado = null, medio = null, fecha = null, nroOperacion = null }) {
+    const { data, error } = await cliente.rpc('registrar_cargo', { p_persona: personaId, p_concepto: concepto, p_detalle: detalle,
+      p_capitas: capitas, p_valor: valor, p_cobrado: cobrado, p_medio: medio, p_fecha: fecha || hoyArgentina(),
+      p_nro_operacion: nroOperacion });
+    if (error) throw new Error(traducir(error));
+    return data?.[0] || null;
   },
   async anularPago(id, motivo) {
     return unaFila(cliente.from('pagos').update({ estado: 'anulado', motivo: motivo.trim() }).eq('id', id).select('id'));

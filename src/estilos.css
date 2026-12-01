@@ -106,6 +106,8 @@ button.fila:hover .fila-titulo{color:var(--azul)}
 .anular-enlace{justify-self:end;padding:0;font-size:14px;color:var(--mute)}
 .anular .acciones{margin-top:4px}
 .marca{color:var(--rojo);font-weight:600}
+.pendientes-ld{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:4px;font-size:15px}
+.pendientes-ld li{display:flex;justify-content:space-between;gap:10px}
 .pagos-ficha .marca{color:var(--rojo);font-weight:600}
 .chip.rechazado{background:var(--rojo-suave);border-color:transparent;color:var(--rojo)}
 .enlace{border:0;background:none;color:var(--azul);text-decoration:underline;cursor:pointer;padding:6px 0;font-size:15px}
