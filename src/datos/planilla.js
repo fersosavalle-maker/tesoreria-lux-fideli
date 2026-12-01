@@ -151,7 +151,7 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Recibo N.º', clave: 'recibo', ancho: 16 },
     { titulo: 'N.º de operación', clave: 'op', ancho: 16 },
     { titulo: 'Pagó un tercero', clave: 'tercero', ancho: 20 },
-    { titulo: 'Motivo del rechazo', clave: 'motivo', ancho: 30 },
+    { titulo: 'Motivo (rechazo o anulación)', clave: 'motivo', ancho: 30 },
   ], pagos.map((p) => ({
     fecha: aFecha(p.fecha), legajo: persona(p.personaId)?.legajo ?? '', nombre: nombre(persona(p.personaId)),
     monto: p.monto, medio: MEDIOS[p.medio] || p.medio, estado: ESTADO_PAGO[p.estado] || p.estado,

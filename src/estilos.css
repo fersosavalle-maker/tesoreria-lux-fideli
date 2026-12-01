@@ -94,6 +94,19 @@ button.fila:hover .fila-titulo{color:var(--azul)}
 .chip{display:inline-block;font-size:13px;font-weight:500;padding:2px 9px;border-radius:999px;border:1px solid var(--linea)}
 .chip.aprobado{background:color-mix(in srgb,var(--azul) 14%,transparent);border-color:transparent;color:var(--azul)}
 .chip.pendiente{background:repeating-linear-gradient(135deg,var(--raya) 0 5px,transparent 5px 10px);color:var(--azul)}
+.chip.anulado{background:var(--linea);border-color:transparent;color:var(--ink);text-decoration:line-through}
+.recibo.anulado{opacity:.75}
+.recibo-sello{margin:0 0 10px;padding:6px 10px;border:2px solid var(--rojo);color:var(--rojo);font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:13px;border-radius:6px}
+.pagos-ficha li{display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--linea)}
+.pagos-ficha{list-style:none;margin:0;padding:0}
+.fila-plana{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.fila-plana .fila-titulo,.fila-plana .fila-sub,.fila-plana .monto{margin:0}
+.anular{display:grid;gap:8px}
+.fila-plana .monto{flex:none;white-space:nowrap}
+.anular-enlace{justify-self:end;padding:0;font-size:14px;color:var(--mute)}
+.anular .acciones{margin-top:4px}
+.marca{color:var(--rojo);font-weight:600}
+.pagos-ficha .marca{color:var(--rojo);font-weight:600}
 .chip.rechazado{background:var(--rojo-suave);border-color:transparent;color:var(--rojo)}
 .enlace{border:0;background:none;color:var(--azul);text-decoration:underline;cursor:pointer;padding:6px 0;font-size:15px}
 

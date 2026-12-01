@@ -122,6 +122,9 @@ export const acciones = {
       ...(a.tieneSolicitudes ? { mail_tesoreria: a.mailTesoreria?.trim().toLowerCase() || null } : {}),
     }).eq('id', 1).select('id'));
   },
+  async anularPago(id, motivo) {
+    return unaFila(cliente.from('pagos').update({ estado: 'anulado', motivo: motivo.trim() }).eq('id', id).select('id'));
+  },
   async solicitarLibreDeuda({ personaId, nota }) {
     return unaFila(cliente.from('solicitudes').insert({ persona_id: personaId, nota: nota?.trim() || null }).select('id'));
   },

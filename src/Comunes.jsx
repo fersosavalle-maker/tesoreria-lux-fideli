@@ -82,7 +82,8 @@ export function Recibo({ db, pago }) {
   const numero = `0001-${String(pago.recibo).padStart(8, '0')}`;
   const tratamiento = persona.grado === 0 ? 'Sr.' : 'Q:. H:.';
   return (
-    <article className="recibo" aria-label={`Recibo ${numero}`}>
+    <article className={`recibo ${pago.estado === 'anulado' ? 'anulado' : ''}`} aria-label={`Recibo ${numero}`}>
+      {pago.estado === 'anulado' && <p className="recibo-sello">Anulado · {pago.motivo}</p>}
       <header>
         <div>
           <p className="recibo-logia">R:. L:. Lux Fideli N.º 598</p>

@@ -290,6 +290,87 @@ export function Hermanos({ abrirFicha }) {
   );
 }
 
+const ESTADO_PAGO = { aprobado: 'Aprobado', rechazado: 'Rechazado', anulado: 'Anulado' };
+
+// Pagos del hermano en su ficha, con la anulación de un pago aprobado por error (por ejemplo, aprobado dos veces)
+function PagosDeLaFicha({ db, p }) {
+  const [anulando, setAnulando] = useState(null);
+  const [motivo, setMotivo] = useState('');
+  const [msj, setMsj] = useState('');
+  const [error, setError] = useState('');
+  const [verTodos, setVerTodos] = useState(false);
+  const pagos = db.pagos.filter((x) => x.personaId === p.id && x.estado !== 'pendiente')
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.recibo || 0) - (a.recibo || 0));
+  // Repetidos: mismo día, monto y medio que otro aprobado; se marca el de recibo más nuevo
+  const repetidos = new Set();
+  const vistos = new Set();
+  pagos.filter((x) => x.estado === 'aprobado').sort((a, b) => (a.recibo || 0) - (b.recibo || 0)).forEach((x) => {
+    const clave = `${x.fecha}|${x.monto}|${x.medio}`;
+    if (vistos.has(clave)) repetidos.add(x.id); else vistos.add(clave);
+  });
+  if (!pagos.length) return null;
+  const puede = (db.rol === 'tesorero' && p.userId !== db.userId)
+    || (db.rol === 'revisor' && p.userId && rolActivo(db, p.userId, 'tesorero'));
+  const lista = verTodos ? pagos : pagos.slice(0, 5);
+  const abrir = (x) => {
+    setAnulando(x.id); setMotivo(repetidos.has(x.id) ? 'Aprobado dos veces' : ''); setError(''); setMsj('');
+  };
+  const anular = async (x) => {
+    if (!motivo.trim()) return setError('Escribí el motivo de la anulación.');
+    try {
+      await hacer('anularPago', x.id, motivo);
+      setAnulando(null); setError('');
+      setMsj(`Pago anulado.${x.recibo ? ` El recibo N.º ${x.recibo} queda sin efecto.` : ''} La cuenta ya quedó corregida${p.userId ? ' y al hermano le llega un aviso' : ''}.`);
+    } catch (err) { setError(err.message); }
+  };
+  return (
+    <div className="mini">
+      <h3>Pagos</h3>
+      {repetidos.size > 0 && (
+        <p className="fila-sub marca">{repetidos.size === 1 ? 'Un pago parece repetido' : `${repetidos.size} pagos parecen repetidos`}: mismo
+          día, monto y medio que otro ya aprobado.</p>
+      )}
+      <ul className="pagos-ficha">
+        {lista.map((x) => (
+          <li key={x.id}>
+            <div className="fila-plana">
+              <div>
+                <p className="fila-titulo">{fecha(x.fecha)} · {MEDIOS[x.medio]}{x.recibo ? ` · Recibo ${x.recibo}` : ''}</p>
+                <p className="fila-sub">
+                  <span className={`chip ${x.estado}`}>{ESTADO_PAGO[x.estado]}</span>
+                  {repetidos.has(x.id) && <span className="marca"> ¿Repetido?</span>}
+                  {x.estado !== 'aprobado' && x.motivo ? ` ${x.motivo}` : ''}
+                </p>
+              </div>
+              <p className="monto">{pesos(x.monto)}</p>
+            </div>
+            {puede && x.estado === 'aprobado' && anulando !== x.id && (
+              <button className="enlace anular-enlace" onClick={() => abrir(x)}>Anular este pago</button>
+            )}
+            {anulando === x.id && (
+              <div className="anular">
+                <p className="fila-sub">No se borra: queda anulado con el motivo{x.recibo ? ', su recibo queda sin efecto' : ''} y lo
+                  que cubría vuelve a la cuenta del hermano.</p>
+                <input aria-label="Motivo de la anulación" placeholder="Motivo (obligatorio)" value={motivo}
+                  onChange={(ev) => setMotivo(ev.target.value)} />
+                <div className="acciones">
+                  <button className="btn peligro" onClick={() => anular(x)}>Anular el pago</button>
+                  <button className="btn secundario" onClick={() => setAnulando(null)}>Cancelar</button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {pagos.length > 5 && !verTodos && (
+        <button className="enlace" onClick={() => setVerTodos(true)}>Ver los {pagos.length} pagos</button>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {msj && <p className="ok" role="status">{msj}</p>}
+    </div>
+  );
+}
+
 export function Ficha({ personaId, onCerrar }) {
   const db = useBase();
   const p = db.personas.find((x) => x.id === personaId);
@@ -352,6 +433,7 @@ export function Ficha({ personaId, onCerrar }) {
           <button className="btn" type="submit">Registrar</button>
         </div>
       </form>
+      <PagosDeLaFicha db={db} p={p} />
       {db.esAdmin && p.estado !== 'candidato' && (
         <div className="mini">
           <h3>Accesos en la app</h3>

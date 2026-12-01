@@ -102,3 +102,20 @@ test('armar: solicitudes y casilla de la tesorería', () => {
   // base todavía sin la migración: el botón no aparece
   assert.equal(armarBase({ ajustes: [{ dia_desde: 1 }] }, 'u1').ajustes.tieneSolicitudes, false);
 });
+
+test('demo: anular un cobro repetido devuelve la cuenta y avisa', async () => {
+  const { anularPago, cobrarEfectivo, estadoCuenta } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const navarro = db.personas.find((p) => p.apellido === 'NAVARRO');
+  const antes = estadoCuenta(db, navarro.id);
+  const uno = cobrarEfectivo(db, navarro.id, 45000);
+  const dos = cobrarEfectivo(db, navarro.id, 45000);
+  assert.equal(estadoCuenta(db, navarro.id).capitasAdeudadas, antes.capitasAdeudadas - 2);
+  assert.throws(() => anularPago(db, dos.id, '  '), /requiere un motivo/);
+  anularPago(db, dos.id, 'Aprobado dos veces');
+  assert.equal(estadoCuenta(db, navarro.id).capitasAdeudadas, antes.capitasAdeudadas - 1);
+  assert.throws(() => anularPago(db, dos.id, 'otra vez'), /Solo se anula un pago aprobado/);
+  assert.ok(db.avisos.some((a) => a.personaId === navarro.id && a.tipo === 'pago_anulado'
+    && a.texto.includes(`0001-${String(dos.recibo).padStart(8, '0')}`)));
+  assert.equal(uno.estado, 'aprobado');
+});

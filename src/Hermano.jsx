@@ -291,7 +291,7 @@ export function Pagar() {
   );
 }
 
-const ESTADOS_PAGO = { aprobado: 'Aprobado', pendiente: 'En revisión', rechazado: 'Rechazado' };
+const ESTADOS_PAGO = { aprobado: 'Aprobado', pendiente: 'En revisión', rechazado: 'Rechazado', anulado: 'Anulado' };
 
 export function Pagos() {
   const db = useBase();
@@ -309,7 +309,7 @@ export function Pagos() {
               <p className="fila-titulo">{fecha(p.fecha)} · {MEDIOS[p.medio]}</p>
               <p className="fila-sub">
                 <span className={`chip ${p.estado}`}>{ESTADOS_PAGO[p.estado]}</span>
-                {p.estado === 'rechazado' && <span> {p.motivo}</span>}
+                {(p.estado === 'rechazado' || p.estado === 'anulado') && <span> {p.motivo}</span>}
               </p>
             </div>
             <div className="fila-der">

@@ -440,3 +440,40 @@ test('libre deuda: el mail va a la casilla de la tesorería, sin importar el mod
   s = (await db.query(`select mail_estado, mail_intentos, mail_error from public.solicitudes where id = $1`, [lote[0].r_id])).rows[0];
   assert.deepEqual(s, { mail_estado: 'enviado', mail_intentos: 2, mail_error: null });
 });
+
+test('pago aprobado dos veces: se anula el repetido, vuelve la cuenta y el hermano recibe aviso', async () => {
+  const db = await nuevaBase();
+  const uno = await informar(db, U.a, P.a, 45000);
+  const dos = await informar(db, U.a, P.a, 45000);
+  await resolver(db, U.tes, uno, 'aprobado');
+  await resolver(db, U.tes, dos, 'aprobado');
+  assert.equal(Number((await estado(db, U.a, P.a)).saldo_a_favor), 45000);
+  await como(db, U.tes, `select public.generar_capitas('2026-12-01')`); // el repetido ya pagó diciembre
+  assert.equal(Number((await estado(db, U.a, P.a)).capitas_adeudadas), 0);
+  const imputaciones = (await db.query('select count(*)::int n from public.imputaciones')).rows[0].n;
+  // un hermano no puede anular; el tesorero sí, con motivo
+  await resolver(db, U.a, dos, 'anulado', 'Quiero'); // las reglas no le dejan tocar el pago
+  assert.equal((await db.query('select estado from public.pagos where id = $1', [dos])).rows[0].estado, 'aprobado');
+  await resolver(db, U.tes, dos, 'anulado', 'Aprobado dos veces');
+  const e = await estado(db, U.a, P.a);
+  assert.equal(Number(e.capitas_adeudadas), 1); // diciembre vuelve a deberse
+  assert.equal(Number(e.saldo_a_favor), 0);
+  // nada se borra: las imputaciones siguen, solo dejan de contar
+  assert.equal((await db.query('select count(*)::int n from public.imputaciones')).rows[0].n, imputaciones);
+  const av = (await como(db, U.a, `select texto from public.avisos where tipo = 'pago_anulado'`)).rows;
+  assert.equal(av.length, 1);
+  assert.match(av[0].texto, /^La tesorería anuló el registro de tu pago de \$45\.000 del \d\d\/\d\d\/\d{4} \(recibo N\.º 0001-\d{8}, que queda sin efecto\): Aprobado dos veces\. Tu cuenta ya está corregida en la app\.$/);
+  await assert.rejects(resolver(db, U.tes, dos, 'aprobado'), /Cambio de estado no permitido/);
+});
+
+test('si se anula el primero de dos pagos iguales, el otro pasa a cubrir la cápita', async () => {
+  const db = await nuevaBase();
+  const uno = await informar(db, U.a, P.a, 45000);
+  const dos = await informar(db, U.a, P.a, 45000);
+  await resolver(db, U.tes, uno, 'aprobado');
+  await resolver(db, U.tes, dos, 'aprobado');
+  await resolver(db, U.tes, uno, 'anulado', 'Aprobado dos veces');
+  const e = await estado(db, U.a, P.a);
+  assert.equal(Number(e.capitas_adeudadas), 0);
+  assert.equal(Number(e.saldo_a_favor), 0);
+});

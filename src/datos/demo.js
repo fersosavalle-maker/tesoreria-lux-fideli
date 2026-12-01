@@ -139,6 +139,21 @@ export function rechazar(db, pagoId, motivo) {
     `Tu pago de $${pago.monto.toLocaleString('es-AR')} del ${d}/${m}/${a} fue rechazado: ${pago.motivo}. Podés volver a informarlo desde la app.`);
 }
 
+// Anular un pago aprobado por error: no se borra; lo que cubría vuelve a la cuenta y los otros pagos se reacomodan
+export function anularPago(db, pagoId, motivo) {
+  if (!motivo?.trim()) throw new Error('Anular un pago requiere un motivo');
+  const pago = pagoDe(db, pagoId);
+  if (!pago || pago.estado !== 'aprobado') throw new Error('Solo se anula un pago aprobado');
+  pago.estado = 'anulado';
+  pago.motivo = motivo.trim();
+  imputar(db, pago.personaId, pago.fecha);
+  const [a, m, d] = pago.fecha.split('-');
+  const recibo = pago.recibo ? ` (recibo N.º 0001-${String(pago.recibo).padStart(8, '0')}, que queda sin efecto)` : '';
+  avisar(db, pago.personaId, 'pago_anulado', 'Pago anulado',
+    `La tesorería anuló el registro de tu pago de $${pago.monto.toLocaleString('es-AR')} del ${d}/${m}/${a}${recibo}: ${pago.motivo}. Tu cuenta ya está corregida en la app.`);
+  return pago;
+}
+
 export function cobrarEfectivo(db, personaId, monto, fechaIso = db.hoy) {
   const pago = informarPago(db, { personaId, monto, fecha: fechaIso, medio: 'efectivo', cargadoPor: 'tesorero' });
   return aprobar(db, pago.id);
