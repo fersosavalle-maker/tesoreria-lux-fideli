@@ -89,6 +89,7 @@ export function armarPlanilla(db, ExcelJS) {
     r.addRow([`Desde el traspaso (${db.apertura.fecha.split('-').reverse().join('/')})`]).font = { bold: true };
     fila('Recibido del tesorero anterior', db.apertura.enPoder, PESOS);
     fila('Cobrado', pos.cobrado, PESOS);
+    if (pos.ingresos) fila('Otros ingresos (donativos, colectas…)', pos.ingresos, PESOS);
     fila('Depositado en la Gran Tesorería', -pos.depositado, PESOS);
     fila('Gastos del taller', -pos.gastos, PESOS);
     if (pos.prestado) fila('Préstamos y ayudas entregados (total)', -pos.prestado, PESOS);
@@ -198,6 +199,20 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Monto', clave: 'monto', ancho: 13, formato: PESOS },
   ], gastos.map((g) => ({ fecha: aFecha(g.fecha), concepto: g.concepto, monto: g.monto })),
   { concepto: 'Total', monto: total('C', gastos.length, suma(gastos.map((g) => g.monto))) });
+
+  // ---------- Otros ingresos ----------
+  const ingresos = [...(db.ingresos || [])].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  if (ingresos.length) {
+    hoja(libro, 'Otros ingresos', [
+      { titulo: 'Fecha', clave: 'fecha', ancho: 12, formato: FECHA },
+      { titulo: 'Concepto', clave: 'concepto', ancho: 40 },
+      { titulo: 'De parte de', clave: 'deParte', ancho: 22 },
+      { titulo: 'Medio', clave: 'medio', ancho: 14 },
+      { titulo: 'Monto', clave: 'monto', ancho: 13, formato: PESOS },
+    ], ingresos.map((x) => ({ fecha: aFecha(x.fecha), concepto: x.concepto, deParte: x.deParte || '',
+      medio: MEDIOS[x.medio] || x.medio, monto: x.monto })),
+    { concepto: 'Total', monto: total('E', ingresos.length, suma(ingresos.map((x) => x.monto))) });
+  }
 
   // ---------- Valores de la cápita ----------
   hoja(libro, 'Valores de la cápita', [

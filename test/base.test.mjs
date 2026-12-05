@@ -595,3 +595,45 @@ test('préstamo en cuotas: sale de lo que tiene el tesorero, vuelve con las devo
   // nada se borra
   await assert.rejects(como(db, U.tes, `delete from public.prestamos where id = $1`, [id]), /permission denied/);
 });
+
+test('otros ingresos: un donativo suma a lo que tiene el tesorero y solo lo ven tesorero y revisor', async () => {
+  const db = await nuevaBase();
+  const enPoder = async () => Number((await como(db, U.tes, 'select en_poder_tesorero from public.posicion_tesoreria')).rows[0].en_poder_tesorero);
+  const antes = await enPoder();
+  await como(db, U.tes, `insert into public.ingresos (fecha, concepto, monto, medio, de_parte) values ('2026-12-05', 'Donativo para el ágape', 30000, 'efectivo', 'Un hermano')`);
+  assert.equal(await enPoder(), antes + 30000);
+  await assert.rejects(como(db, U.tes, `insert into public.ingresos (fecha, concepto, monto) values ('2026-12-05', '  ', 1000)`), /check/);
+  await assert.rejects(como(db, U.b, `insert into public.ingresos (fecha, concepto, monto) values ('2026-12-05', 'x', 1000)`), /row-level security/);
+  assert.equal((await como(db, U.b, 'select * from public.ingresos')).rows.length, 0);
+  assert.equal((await como(db, U.rev, 'select * from public.ingresos')).rows.length, 1);
+  await assert.rejects(como(db, U.tes, `delete from public.ingresos`), /permission denied/);
+  await assert.rejects(como(db, U.tes, `update public.ingresos set monto = 1`), /no se edita/);
+});
+
+test('corregir un asiento: se anula con motivo y se carga el correcto, todo junto', async () => {
+  const db = await nuevaBase();
+  const pos = async () => (await como(db, U.tes, 'select en_poder_tesorero, saldo_gt from public.posicion_tesoreria')).rows[0];
+  const antes = await pos();
+  // un depósito a la GT que en realidad fue un gasto del taller
+  const mov = (await como(db, U.tes, `insert into public.movimientos_gt (fecha, tipo, concepto, monto) values ('2026-12-05', 'deposito', 'Depósito del tesorero', 20000) returning id`)).rows[0].id;
+  const nuevo = (await como(db, U.tes, `select public.corregir_asiento('movimientos_gt', $1, 'Era un gasto, no un depósito', 'gasto', '2026-12-05', 'Flores', 20000) id`, [mov])).rows[0].id;
+  assert.ok(nuevo);
+  const d = await pos();
+  assert.equal(Number(d.saldo_gt), Number(antes.saldo_gt)); // el depósito ya no cuenta
+  assert.equal(Number(d.en_poder_tesorero), Number(antes.en_poder_tesorero) - 20000); // el gasto sí
+  const original = (await db.query(`select anulado, motivo_anulacion from public.movimientos_gt where id = $1`, [mov])).rows[0];
+  assert.deepEqual(original, { anulado: true, motivo_anulacion: 'Era un gasto, no un depósito' });
+  // anular sin reemplazo; sin motivo no; dos veces no; el revisor no
+  await assert.rejects(como(db, U.tes, `select public.corregir_asiento('gastos', $1, '  ')`, [nuevo]), /requiere un motivo/);
+  await assert.rejects(como(db, U.rev, `select public.corregir_asiento('gastos', $1, 'x')`, [nuevo]), /Solo el tesorero/);
+  await como(db, U.tes, `select public.corregir_asiento('gastos', $1, 'Cargado por error')`, [nuevo]);
+  assert.equal(Number((await pos()).en_poder_tesorero), Number(antes.en_poder_tesorero));
+  await assert.rejects(como(db, U.tes, `select public.corregir_asiento('gastos', $1, 'otra vez')`, [nuevo]), /ya estaba anulado/);
+  // si el asiento nuevo falla, el original no queda anulado
+  const g = (await como(db, U.tes, `insert into public.gastos (fecha, concepto, monto) values ('2026-12-05', 'Velas', 5000) returning id`)).rows[0].id;
+  await assert.rejects(como(db, U.tes, `select public.corregir_asiento('gastos', $1, 'Monto mal', 'gasto', '2026-12-05', 'Velas', 0)`, [g]), /check/);
+  assert.equal((await db.query(`select anulado from public.gastos where id = $1`, [g])).rows[0].anulado, false);
+  // de gasto a otro ingreso
+  await como(db, U.tes, `select public.corregir_asiento('gastos', $1, 'Era un donativo', 'ingreso', '2026-12-05', 'Donativo', 5000, 'efectivo', 'Visitante')`, [g]);
+  assert.equal((await db.query(`select de_parte from public.ingresos`)).rows[0].de_parte, 'Visitante');
+});

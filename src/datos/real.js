@@ -56,13 +56,17 @@ export async function cargar() {
   const tienePrestamos = !prueba.error;
   const prestamos = await cliente.from('prestamos').select('*').then((r) => (r.error ? [] : r.data));
   const devoluciones = await cliente.from('devoluciones').select('*').then((r) => (r.error ? [] : r.data));
+  // Otros ingresos (y la corrección de asientos): sin la tabla, falta el archivo 17
+  const ing = await cliente.from('ingresos').select('*');
+  const ingresos = ing.error ? [] : ing.data;
+  const tieneIngresos = !ing.error;
   const aranceles = await cliente.from('aranceles_gl').select('concepto, monto, vigente_desde, vigente_hasta')
     .then((r) => (r.error ? [] : r.data));
   const solicitudes = await cliente.from('solicitudes')
     .select('id, persona_id, tipo, nota, creado_en, estado, atendida_en, mail_estado')
     .order('creado_en', { ascending: false }).limit(300).then((r) => (r.error ? [] : r.data));
   const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes,
-    avisos, solicitudes, aranceles, prestamos, devoluciones, tienePrestamos },
+    avisos, solicitudes, aranceles, prestamos, devoluciones, tienePrestamos, ingresos, tieneIngresos },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -165,6 +169,17 @@ export const acciones = {
   },
   async registrarMovimiento({ tipo, concepto, monto, fecha }) {
     return unaFila(cliente.from('movimientos_gt').insert({ tipo, concepto, monto, fecha }).select('id'));
+  },
+  async registrarIngreso({ concepto, monto, fecha, medio, deParte }) {
+    return unaFila(cliente.from('ingresos').insert({ concepto: concepto.trim(), monto, fecha, medio,
+      de_parte: deParte?.trim() || null }).select('id'));
+  },
+  async corregirAsiento({ tabla, id, motivo, destino = null, fecha = null, concepto = null, monto = null, medio = null, deParte = null }) {
+    const { data, error } = await cliente.rpc('corregir_asiento', { p_tabla: tabla, p_id: id, p_motivo: motivo, p_destino: destino,
+      p_fecha: fecha, p_concepto: destino === 'deposito' ? (concepto?.trim() || 'Depósito del tesorero') : concepto, p_monto: monto,
+      p_medio: medio, p_de_parte: deParte });
+    if (error) throw new Error(traducir(error));
+    return data;
   },
   async registrarGasto({ concepto, monto, fecha }) {
     return unaFila(cliente.from('gastos').insert({ concepto, monto, fecha }).select('id'));

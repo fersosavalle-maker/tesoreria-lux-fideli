@@ -955,23 +955,104 @@ function Planilla() {
   );
 }
 
+// Asientos del tesoro: depósito y débito de la Gran Tesorería, gasto del taller y otros ingresos (donativos…)
+const TIPOS_ASIENTO = [['deposito', 'Depósito GT'], ['debito', 'Débito GT'], ['gasto', 'Gasto'], ['ingreso', 'Ingreso']];
+const NOMBRE_ASIENTO = { deposito: 'Depósito a la GT', debito: 'Débito de la GT', gasto: 'Gasto del taller', ingreso: 'Otro ingreso' };
+const AYUDA_ASIENTO = {
+  deposito: 'Plata que pasás de tu poder a la Gran Tesorería.',
+  debito: 'Lo que la Gran Tesorería descuenta de la cuenta de la logia (por ejemplo, la cuota de la Gran Logia).',
+  gasto: 'Gasto del taller pagado con plata en tu poder. Guardá el comprobante.',
+  ingreso: 'Plata que entra fuera de cápitas y derechos: un donativo, una colecta… Escribí en concepto de qué.',
+};
+const TABLA_ASIENTO = { deposito: 'movimientos_gt', debito: 'movimientos_gt', gasto: 'gastos', ingreso: 'ingresos' };
+
+function CamposAsiento({ f, set, db, conTipo = true }) {
+  const campo = (k) => (ev) => set({ ...f, [k]: ev.target.value });
+  return (
+    <>
+      {conTipo && (
+        <div className="segmento cuatro">
+          {TIPOS_ASIENTO.filter(([k]) => k !== 'ingreso' || db.tieneIngresos).map(([k, et]) => (
+            <label key={k} className={f.tipo === k ? 'activo' : ''}>
+              <input type="radio" value={k} checked={f.tipo === k} onChange={() => set({ ...f, tipo: k })} />{et}
+            </label>
+          ))}
+        </div>
+      )}
+      <p className="fila-sub">{AYUDA_ASIENTO[f.tipo]}</p>
+      <input aria-label="Concepto" placeholder={f.tipo === 'deposito' ? 'Concepto (opcional)' : 'Concepto'} value={f.concepto}
+        onChange={campo('concepto')} />
+      {f.tipo === 'ingreso' && (
+        <div className="en-linea">
+          <input aria-label="De parte de" placeholder="De parte de (opcional)" value={f.deParte} onChange={campo('deParte')} />
+          <select aria-label="Medio" value={f.medio} onChange={campo('medio')}>
+            <option value="efectivo">Efectivo</option>
+            <option value="transferencia">Transferencia</option>
+            <option value="billetera">Billetera</option>
+          </select>
+        </div>
+      )}
+      <div className="en-linea">
+        <div className="campo-pesos"><span aria-hidden="true">$</span>
+          <input aria-label="Monto" inputMode="numeric" value={f.monto} onChange={campo('monto')} />
+        </div>
+        <input aria-label="Fecha" type="date" value={f.fecha} max={db.hoy} onChange={campo('fecha')} />
+      </div>
+    </>
+  );
+}
+
+const validarAsiento = (f) => {
+  const monto = aNumero(f.monto);
+  if (!monto) return ['Indicá el monto.'];
+  if (f.tipo !== 'deposito' && !f.concepto.trim()) return [f.tipo === 'ingreso' ? 'Escribí en concepto de qué.' : 'Escribí el concepto.'];
+  return [null, monto];
+};
+
 export function Tesoro() {
   const db = useBase();
   const pos = posicion(db);
-  const [tipo, setTipo] = useState('deposito');
-  const [form, setForm] = useState({ concepto: '', monto: '', fecha: db.hoy });
+  const vacio = { tipo: 'deposito', concepto: '', monto: '', fecha: db.hoy, medio: 'efectivo', deParte: '' };
+  const [form, setForm] = useState(vacio);
+  const [corrigiendo, setCorrigiendo] = useState(null); // { id, tabla, motivo, ...campos }
+  const [verTodos, setVerTodos] = useState(false);
   const [aviso, mostrar] = useAviso();
-  const movimientos = [...db.movimientos].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8);
+  const esTesorero = db.rol === 'tesorero';
+  const asientos = [
+    ...db.movimientos.map((m) => ({ ...m, tipoAsiento: m.tipo })),
+    ...db.gastos.map((g) => ({ ...g, tipoAsiento: 'gasto' })),
+    ...(db.ingresos || []).map((x) => ({ ...x, tipoAsiento: 'ingreso' })),
+  ].sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.creado || '').localeCompare(String(a.creado || '')));
+  const lista = verTodos ? asientos : asientos.slice(0, 10);
 
   const guardar = async (ev) => {
     ev.preventDefault();
-    const monto = Math.round(Number(String(form.monto).replace(/\D/g, '')));
-    if (!monto || (tipo === 'gasto' && !form.concepto.trim())) return;
+    const [error, monto] = validarAsiento(form);
+    if (error) return mostrar(error);
     try {
-      if (tipo === 'gasto') await hacer('registrarGasto', { ...form, monto });
-      else await hacer('registrarMovimiento', { tipo: 'deposito', concepto: 'Depósito del tesorero', monto, fecha: form.fecha });
-      setForm({ concepto: '', monto: '', fecha: db.hoy });
-      mostrar(tipo === 'gasto' ? 'Gasto registrado. Acordate de guardar el comprobante.' : 'Depósito registrado.');
+      if (form.tipo === 'gasto') await hacer('registrarGasto', { concepto: form.concepto.trim(), monto, fecha: form.fecha });
+      else if (form.tipo === 'ingreso') await hacer('registrarIngreso', { concepto: form.concepto, monto, fecha: form.fecha, medio: form.medio, deParte: form.deParte });
+      else await hacer('registrarMovimiento', { tipo: form.tipo, monto, fecha: form.fecha,
+        concepto: form.concepto.trim() || (form.tipo === 'deposito' ? 'Depósito del tesorero' : 'Débito de la Gran Tesorería') });
+      setForm({ ...vacio, tipo: form.tipo });
+      mostrar({ gasto: 'Gasto registrado. Acordate de guardar el comprobante.', ingreso: 'Ingreso registrado.',
+        deposito: 'Depósito registrado.', debito: 'Débito registrado.' }[form.tipo]);
+    } catch (err) { mostrar(err.message); }
+  };
+
+  const abrirCorreccion = (a) => setCorrigiendo({ id: a.id, tabla: TABLA_ASIENTO[a.tipoAsiento], motivo: '', tipo: a.tipoAsiento,
+    concepto: a.concepto === 'Depósito del tesorero' ? '' : a.concepto, monto: String(a.monto), fecha: a.fecha,
+    medio: a.medio || 'efectivo', deParte: a.deParte || '' });
+  const corregir = async (reemplazar) => {
+    const c = corrigiendo;
+    if (!c.motivo.trim()) return mostrar('Escribí el motivo de la corrección.');
+    const [error, monto] = reemplazar ? validarAsiento(c) : [null, null];
+    if (error) return mostrar(error);
+    try {
+      await hacer('corregirAsiento', { tabla: c.tabla, id: c.id, motivo: c.motivo.trim(),
+        ...(reemplazar ? { destino: c.tipo, fecha: c.fecha, concepto: c.concepto.trim(), monto, medio: c.medio, deParte: c.deParte } : {}) });
+      setCorrigiendo(null);
+      mostrar(reemplazar ? 'Asiento corregido: el original quedó anulado con el motivo.' : 'Asiento anulado.');
     } catch (err) { mostrar(err.message); }
   };
 
@@ -982,58 +1063,66 @@ export function Tesoro() {
       <section className="cuenta">
         <dl>
           <div><dt>{db.apertura.fecha > '2001' ? `Cobrado desde el ${fecha(db.apertura.fecha)}` : 'Cobrado'}</dt><dd>{pesos(pos.cobrado)}</dd></div>
+          {pos.ingresos > 0 && <div><dt>Otros ingresos</dt><dd>+{pesos(pos.ingresos)}</dd></div>}
           <div><dt>Depositado en la Gran Tesorería</dt><dd>−{pesos(pos.depositado)}</dd></div>
           <div><dt>Gastos del taller</dt><dd>−{pesos(pos.gastos)}</dd></div>
           {pos.prestado > 0 && <div><dt>Préstamos y ayudas entregados</dt><dd>−{pesos(pos.prestado)}</dd></div>}
           {pos.devuelto > 0 && <div><dt>Devoluciones de préstamos</dt><dd>+{pesos(pos.devuelto)}</dd></div>}
           <div className="total"><dt>En tu poder</dt><dd>{pesos(pos.enPoder)}</dd></div>
         </dl>
-        {pos.prestamosACobrar > 0 && <p className="fila-sub">Préstamos a cobrar: {pesos(pos.prestamosACobrar)}</p>}
+        <p className="fila-sub">Saldo en la Gran Tesorería: <strong>{pesos(pos.saldoGT)}</strong>
+          {pos.prestamosACobrar > 0 ? ` · Préstamos a cobrar: ${pesos(pos.prestamosACobrar)}` : ''}</p>
       </section>
       <Planilla />
-      <form className="mini" onSubmit={guardar}>
-        <h3>Registrar</h3>
-        <div className="segmento">
-          {[['deposito', 'Depósito'], ['gasto', 'Gasto del taller']].map(([k, et]) => (
-            <label key={k} className={tipo === k ? 'activo' : ''}>
-              <input type="radio" name="tipo" value={k} checked={tipo === k} onChange={() => setTipo(k)} />{et}
-            </label>
-          ))}
-        </div>
-        {tipo === 'gasto' && <input aria-label="Concepto" placeholder="Concepto" value={form.concepto}
-          onChange={(ev) => setForm({ ...form, concepto: ev.target.value })} />}
-        <div className="en-linea">
-          <div className="campo-pesos"><span aria-hidden="true">$</span>
-            <input aria-label="Monto" inputMode="numeric" value={form.monto} onChange={(ev) => setForm({ ...form, monto: ev.target.value })} />
-          </div>
-          <input aria-label="Fecha" type="date" value={form.fecha} max={db.hoy} onChange={(ev) => setForm({ ...form, fecha: ev.target.value })} />
-        </div>
-        <button className="btn" type="submit">Guardar</button>
-      </form>
+      {esTesorero && (
+        <form className="mini" onSubmit={guardar}>
+          <h3>Registrar</h3>
+          <CamposAsiento f={form} set={setForm} db={db} />
+          <button className="btn" type="submit">Guardar</button>
+        </form>
+      )}
       <section className="bloque">
-        <h2>Gran Tesorería: saldo {pesos(pos.saldoGT)}</h2>
-        <ul className="lista">
-          {movimientos.map((m) => (
-            <li key={m.id} className="fila">
-              <div><p className="fila-titulo">{m.concepto}</p><p className="fila-sub">{fecha(m.fecha)}</p></div>
-              <p className={`monto ${m.tipo === 'debito' ? 'debe' : ''}`}>{m.tipo === 'debito' ? '−' : '+'}{pesos(m.monto)}</p>
+        <h2>Asientos</h2>
+        {esTesorero && !db.tieneIngresos && (
+          <p className="fila-sub marca">Para corregir asientos y cargar otros ingresos, falta correr el archivo 17 en Supabase.</p>
+        )}
+        <ul className="pagos-ficha asientos">
+          {lista.map((a) => (
+            <li key={a.id}>
+              <div className="fila-plana">
+                <div>
+                  <p className="fila-titulo">{a.concepto}</p>
+                  <p className="fila-sub">{NOMBRE_ASIENTO[a.tipoAsiento]} · {fecha(a.fecha)}{a.deParte ? ` · de parte de ${a.deParte}` : ''}</p>
+                </div>
+                <p className={`monto ${a.tipoAsiento === 'gasto' || a.tipoAsiento === 'debito' ? 'debe' : ''}`}>
+                  {a.tipoAsiento === 'gasto' || a.tipoAsiento === 'debito' ? '−' : '+'}{pesos(a.monto)}</p>
+              </div>
+              {esTesorero && db.tieneIngresos && corrigiendo?.id !== a.id && (
+                <button type="button" className="enlace anular-enlace" onClick={() => abrirCorreccion(a)}>Corregir</button>
+              )}
+              {corrigiendo?.id === a.id && (
+                <div className="anular">
+                  <p className="fila-sub">No se borra: el asiento queda anulado con el motivo y se carga el correcto.
+                    Podés cambiar el tipo, el concepto, el monto o la fecha.</p>
+                  <CamposAsiento f={corrigiendo} set={setCorrigiendo} db={db} />
+                  <input aria-label="Motivo de la corrección" placeholder="Motivo (obligatorio): por ejemplo, era un gasto, no un depósito"
+                    value={corrigiendo.motivo} onChange={(ev) => setCorrigiendo({ ...corrigiendo, motivo: ev.target.value })} />
+                  <div className="acciones">
+                    <button type="button" className="btn" onClick={() => corregir(true)}>Guardar corrección</button>
+                    <button type="button" className="btn secundario" onClick={() => setCorrigiendo(null)}>Cancelar</button>
+                  </div>
+                  <button type="button" className="enlace anular-enlace" onClick={() => corregir(false)}>Anular sin reemplazo</button>
+                </div>
+              )}
             </li>
           ))}
         </ul>
+        {asientos.length > 10 && !verTodos && (
+          <button className="enlace" onClick={() => setVerTodos(true)}>Ver los {asientos.length} asientos</button>
+        )}
       </section>
-      {db.rol === 'tesorero' && <ValorCapita />}
-      {db.rol === 'tesorero' && <DatosParaPagar />}
-      <section className="bloque">
-        <h2>Gastos del taller</h2>
-        <ul className="lista">
-          {[...db.gastos].reverse().map((g) => (
-            <li key={g.id} className="fila">
-              <div><p className="fila-titulo">{g.concepto}</p><p className="fila-sub">{fecha(g.fecha)}</p></div>
-              <p className="monto">{pesos(g.monto)}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {esTesorero && <ValorCapita />}
+      {esTesorero && <DatosParaPagar />}
       <Aviso texto={aviso} />
     </>
   );

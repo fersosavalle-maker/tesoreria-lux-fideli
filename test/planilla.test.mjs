@@ -16,7 +16,7 @@ test('planilla: hojas, totales y saldos iguales a los de la app', async () => {
   const db = crearDemo();
   const libro = await idaYVuelta(db);
   assert.deepEqual(libro.worksheets.map((h) => h.name),
-    ['Resumen', 'Estado de cuenta', 'Cobranza 2026', 'Pagos', 'Gran Tesorería', 'Fondo del taller', 'Valores de la cápita']);
+    ['Resumen', 'Estado de cuenta', 'Cobranza 2026', 'Pagos', 'Gran Tesorería', 'Fondo del taller', 'Otros ingresos', 'Valores de la cápita']);
   assert.equal(nombreArchivo(db), 'Tesoreria-Lux-Fideli-598_2026-11-30.xlsx');
 
   const pos = posicion(db);

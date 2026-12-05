@@ -45,11 +45,16 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
       pagoId: i.pago_id, cargoId: i.cargo_id, monto: Number(i.monto), valor: Number(i.valor_capita), capitas: Number(i.capitas),
     })),
     movimientos: (f.movimientos || []).filter((m) => !m.anulado).map((m) => ({
-      id: m.id, tipo: m.tipo, concepto: m.concepto, monto: Number(m.monto), fecha: m.fecha,
+      id: m.id, tipo: m.tipo, concepto: m.concepto, monto: Number(m.monto), fecha: m.fecha, creado: m.creado_en || '',
     })),
     gastos: (f.gastos || []).filter((g) => !g.anulado).map((g) => ({
-      id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha,
+      id: g.id, concepto: g.concepto, monto: Number(g.monto), fecha: g.fecha, creado: g.creado_en || '',
     })),
+    ingresos: (f.ingresos || []).filter((x) => !x.anulado).map((x) => ({
+      id: x.id, concepto: x.concepto, monto: Number(x.monto), fecha: x.fecha, medio: x.medio || 'efectivo',
+      deParte: x.de_parte || '', creado: x.creado_en || '',
+    })),
+    tieneIngresos: !!f.tieneIngresos,
     prestamos: (f.prestamos || []).filter((x) => !x.anulado).map((x) => ({
       id: x.id, personaId: x.beneficiario_persona_id, texto: x.beneficiario_texto || '', tipo: x.tipo, monto: Number(x.monto),
       fecha: x.fecha, medio: x.medio || 'efectivo', cuotas: x.cuotas || null,

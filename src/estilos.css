@@ -102,6 +102,8 @@ button.fila:hover .fila-titulo{color:var(--azul)}
 .fila-plana{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .fila-plana .fila-titulo,.fila-plana .fila-sub,.fila-plana .monto{margin:0}
 .anular{display:grid;gap:8px}
+.segmento.cuatro label{font-size:14px;padding-left:4px;padding-right:4px}
+.asientos .anular{margin-top:6px}
 .prestamo-nuevo{display:grid;gap:8px;margin-top:8px}
 .prestamo-nuevo .en-linea>div{flex:1;min-width:0}
 .prestamo-nuevo .en-linea>select{flex:0 0 42%;min-width:0}

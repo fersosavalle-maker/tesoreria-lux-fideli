@@ -196,3 +196,23 @@ test('armar: préstamos y devoluciones de la base', () => {
   assert.equal(base.devoluciones.length, 1);
   assert.equal(base.tienePrestamos, true);
 });
+
+test('demo: otros ingresos y corrección de asientos', async () => {
+  const { corregirAsiento, posicion, registrarIngreso, registrarMovimiento } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const antes = posicion(db);
+  registrarIngreso(db, { concepto: 'Colecta', monto: 15000, fecha: db.hoy });
+  assert.equal(posicion(db).enPoder, antes.enPoder + 15000);
+  assert.throws(() => registrarIngreso(db, { concepto: ' ', monto: 1, fecha: db.hoy }), /en concepto de qué/);
+  registrarMovimiento(db, { tipo: 'deposito', concepto: 'Depósito del tesorero', monto: 20000, fecha: db.hoy });
+  const mov = db.movimientos.at(-1);
+  assert.throws(() => corregirAsiento(db, { tabla: 'movimientos_gt', id: mov.id, motivo: '' }), /requiere un motivo/);
+  corregirAsiento(db, { tabla: 'movimientos_gt', id: mov.id, motivo: 'Era un gasto', destino: 'gasto', fecha: db.hoy, concepto: 'Flores', monto: 20000 });
+  const d = posicion(db);
+  assert.equal(d.saldoGT, antes.saldoGT);
+  assert.equal(d.enPoder, antes.enPoder + 15000 - 20000);
+  assert.throws(() => corregirAsiento(db, { tabla: 'movimientos_gt', id: mov.id, motivo: 'otra vez' }), /ya estaba anulado/);
+  const g = db.gastos.at(-1);
+  corregirAsiento(db, { tabla: 'gastos', id: g.id, motivo: 'Cargado por error' });
+  assert.equal(posicion(db).enPoder, antes.enPoder + 15000);
+});

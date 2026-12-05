@@ -280,6 +280,32 @@ export function registrarMovimiento(db, { tipo, concepto, monto, fecha }) {
   db.movimientos.push({ id: nuevoId('mv'), tipo, concepto, monto: Math.round(monto), fecha });
 }
 
+// Otro ingreso: un donativo, una colecta… (no es de un hermano en particular ni cancela deuda)
+export function registrarIngreso(db, { concepto, monto, fecha, medio = 'efectivo', deParte = '' }) {
+  if (!concepto?.trim()) throw new Error('Escribí en concepto de qué');
+  if (!(monto > 0)) throw new Error('Indicá el monto');
+  const i = { id: nuevoId('in'), concepto: concepto.trim(), monto: Math.round(monto), fecha, medio, deParte: deParte.trim() };
+  db.ingresos.push(i);
+  return i;
+}
+
+// Corregir un asiento del tesoro: se anula el original con motivo y, si hay destino, se carga el correcto
+const TABLAS = { movimientos_gt: 'movimientos', gastos: 'gastos', ingresos: 'ingresos' };
+export function corregirAsiento(db, { tabla, id, motivo, destino = null, fecha, concepto, monto, medio, deParte }) {
+  if (!motivo?.trim()) throw new Error('Anular requiere un motivo');
+  const lista = db[TABLAS[tabla]];
+  const i = lista ? lista.findIndex((x) => x.id === id) : -1;
+  if (i < 0) throw new Error('Ese asiento no existe o ya estaba anulado');
+  if (destino) {
+    if (!(monto > 0)) throw new Error('Indicá el monto');
+    if (destino !== 'deposito' && !concepto?.trim()) throw new Error('Escribí el concepto');
+  }
+  lista.splice(i, 1); // en la base queda anulado; la app no muestra los anulados
+  if (destino === 'deposito' || destino === 'debito') registrarMovimiento(db, { tipo: destino, concepto: concepto?.trim() || 'Depósito del tesorero', monto, fecha });
+  else if (destino === 'gasto') registrarGasto(db, { concepto: concepto.trim(), monto, fecha });
+  else if (destino === 'ingreso') registrarIngreso(db, { concepto, monto, fecha, medio, deParte });
+}
+
 export function registrarGasto(db, { concepto, monto, fecha }) {
   db.gastos.push({ id: nuevoId('gs'), concepto, monto: Math.round(monto), fecha });
 }
@@ -331,11 +357,12 @@ export function posicion(db) {
   const gastos = suma(db.gastos.filter((g) => g.fecha >= desde));
   const prestado = suma((db.prestamos || []).filter((p) => p.fecha >= desde));
   const devuelto = suma((db.devoluciones || []).filter((d) => d.fecha >= desde));
+  const ingresos = suma((db.ingresos || []).filter((x) => x.fecha >= desde));
   const prestamosACobrar = (db.prestamos || []).filter((p) => p.tipo === 'prestamo')
     .reduce((s, p) => s + estadoPrestamo(db, p).saldo, 0);
   return {
-    cobrado, depositado, gastos, prestado, devuelto, prestamosACobrar,
-    enPoder: db.apertura.enPoder + cobrado - depositado - gastos - prestado + devuelto,
+    cobrado, depositado, gastos, prestado, devuelto, prestamosACobrar, ingresos,
+    enPoder: db.apertura.enPoder + cobrado + ingresos - depositado - gastos - prestado + devuelto,
     saldoGT: db.apertura.saldoGT + depositado - debitado,
   };
 }
@@ -368,10 +395,10 @@ function comprobanteDeEjemplo(nombre) {
 
 export function crearDemo() {
   secuencia = 0;
-  const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [], prestamos: [], devoluciones: [],
+  const db = { personas: [], cargos: [], pagos: [], imputaciones: [], movimientos: [], gastos: [], prestamos: [], devoluciones: [], ingresos: [],
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
     valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [], solicitudes: [],
-    aranceles: ARANCELES, tieneDerechos: true, tienePrestamos: true,
+    aranceles: ARANCELES, tieneDerechos: true, tienePrestamos: true, tieneIngresos: true,
     ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
       efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',
@@ -437,6 +464,7 @@ export function crearDemo() {
       creado: '2026-11-28T14:10:00Z', estado: 'pendiente', atendida: null, mailEstado: 'enviado' });
   }
   registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
+  registrarIngreso(db, { concepto: 'Donativo para el ágape de fin de año', monto: 20000, fecha: '2026-11-20', deParte: 'Un visitante' });
   // un préstamo de ejemplo en 6 cuotas, con dos devueltas
   const gimenez = db.personas.find((p) => p.apellido === 'GIMÉNEZ');
   const pr = registrarPrestamo(db, { personaId: gimenez.id, tipo: 'prestamo', monto: 300000, fecha: '2026-09-10',
