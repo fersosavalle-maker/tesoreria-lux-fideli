@@ -681,3 +681,14 @@ test('capitación diferencial: avisos con el valor de cada uno y sin valor carga
   assert.match(deA, /Ya corre la cápita de diciembre: \$20\.000\./);
   assert.match(deB, /Ya corre la cápita de diciembre: \$45\.000\./);
 });
+
+test('cápita social: se aprueba como capitación diferencial, con su valor y su aviso', async () => {
+  const db = await nuevaBase(); // B debe octubre y noviembre
+  await como(db, U.tes, `insert into public.capitacion_especial (persona_id, categoria, desde, nota) values ($1, 'social', '2026-10-01', 'Aprobada en tenida')`, [P.b]);
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, categoria, monto) values ('2099-01-01', 'social', 20450)`);
+  assert.equal((await db.query(`select texto from public.avisos where tipo = 'valor_nuevo' and persona_id = $1`, [P.b])).rows[0].texto,
+    'Desde enero de 2099 la cápita social pasa a $20.450.');
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, categoria, monto) values ('2026-10-01', 'social', 20450)`);
+  assert.equal(Number((await estado(db, U.tes, P.b)).deuda_hoy_pesos), 2 * 20450);
+  await assert.rejects(como(db, U.tes, `insert into public.capitacion_especial (persona_id, categoria, desde) values ($1, 'otra', '2026-10-01')`, [P.a]), /check/);
+});

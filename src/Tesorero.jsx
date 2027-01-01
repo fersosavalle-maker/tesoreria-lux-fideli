@@ -434,7 +434,7 @@ function CapitacionDeLaFicha({ db, p }) {
       await hacer('registrarCategoria', { personaId: p.id, categoria: nuevo.categoria, desde: nuevo.desde,
         hasta: nuevo.hasta || null, nota: nuevo.nota });
       setError(''); setNuevo(null);
-      setMsj(`Desde ${periodoLargo(nuevo.desde)} paga la cápita de ${CATEGORIAS[nuevo.categoria].toLowerCase()}.`);
+      setMsj(`Desde ${periodoLargo(nuevo.desde)} paga: ${CATEGORIAS[nuevo.categoria].toLowerCase()}.`);
     } catch (err) { setError(err.message); }
   };
   const anular = async (c) => {
@@ -480,8 +480,7 @@ function CapitacionDeLaFicha({ db, p }) {
       {puede && nuevo && (
         <form className="prestamo-nuevo" onSubmit={guardar}>
           <select aria-label="Categoría" value={nuevo.categoria} onChange={(ev) => setNuevo({ ...nuevo, categoria: ev.target.value })}>
-            <option value="menor_25">Menor de 25 años</option>
-            <option value="estudios_superiores">Estudios superiores</option>
+            {Object.entries(CATEGORIAS).filter(([k]) => k !== 'normal').map(([k, et]) => <option key={k} value={k}>{et}</option>)}
           </select>
           <div className="en-linea">
             <div>

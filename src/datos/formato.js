@@ -100,4 +100,5 @@ export function conceptoDePago(db, pago) {
 }
 
 // Categorías de capitación (la normal y las diferenciales de la Gran Logia)
-export const CATEGORIAS = { normal: 'Cápita normal', menor_25: 'Menor de 25 años', estudios_superiores: 'Estudios superiores' };
+export const CATEGORIAS = { normal: 'Cápita normal', menor_25: 'Menor de 25 años', estudios_superiores: 'Estudios superiores',
+  social: 'Cápita social' };

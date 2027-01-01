@@ -11,7 +11,7 @@ const ARANCELES = [['Plancha de Pase y Quite', 94413], ['Pasaporte masónico', 8
 const VALORES = [['2026-01', 33000], ['2026-02', 36000], ['2026-05', 38000], ['2026-08', 40000], ['2026-11', 45000]];
 
 const VALORES_CATEGORIA = { menor_25: [['2026-08', 24000], ['2026-11', 27000]],
-  estudios_superiores: [['2026-08', 18000], ['2026-11', 20000]] };
+  estudios_superiores: [['2026-08', 18000], ['2026-11', 20000]], social: [['2026-11', 20450]] };
 
 // db.valores: [['2026-11', 45000], ...] (cápita normal); db.valoresCategoria: { menor_25: [...], ... }.
 // Si una categoría todavía no tiene valor, vale la normal. Igual que valor_capita_cat en la base.
@@ -280,7 +280,7 @@ export function atenderSolicitud(db, id) {
 
 // Capitación diferencial: un período en el que el hermano paga la cápita de otra categoría (no se editan cargos)
 export function registrarCategoria(db, { personaId, categoria, desde, hasta = null, nota = '' }) {
-  if (!['menor_25', 'estudios_superiores'].includes(categoria)) throw new Error('Categoría no válida');
+  if (!['menor_25', 'estudios_superiores', 'social'].includes(categoria)) throw new Error('Categoría no válida');
   if (!/^\d{4}-\d{2}$/.test(desde || '')) throw new Error('Indicá desde qué mes');
   if (hasta && hasta < desde) throw new Error('El «hasta» no puede ser anterior al «desde»');
   const c = { id: nuevoId('ce'), personaId, categoria, desde, hasta: hasta || null, nota: nota.trim() };
@@ -304,7 +304,7 @@ export function guardarValor(db, { periodo, monto, categoria = 'normal' }) {
   else db.valoresCategoria = { ...db.valoresCategoria, [categoria]: poner(db.valoresCategoria?.[categoria]) };
   const [a, m] = periodo.split('-');
   const mes = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][Number(m) - 1];
-  const de = { menor_25: ' de menores de 25 años', estudios_superiores: ' por estudios superiores' }[categoria] || '';
+  const de = { menor_25: ' de menores de 25 años', estudios_superiores: ' por estudios superiores', social: ' social' }[categoria] || '';
   for (const p of db.personas) {
     if (p.estado === 'activo' && p.condicion !== 'exenta' && categoriaDe(db, p.id, periodo) === categoria) {
       avisar(db, p.id, 'valor_nuevo', categoria === 'normal' ? 'Nuevo valor de la cápita' : 'Nuevo valor de tu cápita',
