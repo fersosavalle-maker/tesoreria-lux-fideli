@@ -22,9 +22,19 @@ export function armarBase(f, userId, hoy = hoyArgentina()) {
     esAdmin: rolesActivos.includes('admin'),
     roles: (f.roles || []).map((r) => ({ userId: r.user_id, rol: r.rol, desde: r.desde, hasta: r.hasta || null })),
     rol: rolesActivos.includes('tesorero') ? 'tesorero' : rolesActivos.includes('revisor') ? 'revisor' : 'hermano',
-    valores: (f.valores || [])
+    valores: (f.valores || []).filter((v) => (v.categoria || 'normal') === 'normal')
       .map((v) => [v.vigente_desde.slice(0, 7), Number(v.monto)])
       .sort((a, b) => a[0].localeCompare(b[0])),
+    valoresCategoria: (f.valores || []).filter((v) => v.categoria && v.categoria !== 'normal').reduce((m, v) => {
+      m[v.categoria] = [...(m[v.categoria] || []), [v.vigente_desde.slice(0, 7), Number(v.monto)]]
+        .sort((a, b) => a[0].localeCompare(b[0]));
+      return m;
+    }, {}),
+    capitacionEspecial: (f.capitacion || []).filter((c) => !c.anulado).map((c) => ({
+      id: c.id, personaId: c.persona_id, categoria: c.categoria, desde: c.desde.slice(0, 7),
+      hasta: c.hasta ? c.hasta.slice(0, 7) : null, nota: c.nota || '',
+    })),
+    tieneCategorias: !!f.tieneCategorias,
     personas: (f.personas || []).map((p) => ({
       id: p.id, userId: p.user_id || null, legajo: p.legajo, apellido: p.apellido, nombres: p.nombres, grado: p.grado, email: p.email,
       estado: p.estado, condicion: p.condicion, nota: p.condicion === 'exenta' ? 'Exento' : '',

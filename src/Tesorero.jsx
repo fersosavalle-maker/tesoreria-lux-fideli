@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { cargoVigente, estadoCuenta, estadoPrestamo, mesesDelAnio, pendienteDeCargo, posicion, rolActivo, valorCapita } from './datos/demo.js';
-import { MESES, capitas, etiquetaCargo, fecha, periodoLargo, pesos } from './datos/formato.js';
+import { cargoVigente, categoriaDe, estadoCuenta, estadoPrestamo, mesesDelAnio, pendienteDeCargo, posicion, rolActivo, valorCapita } from './datos/demo.js';
+import { CATEGORIAS, MESES, capitas, etiquetaCargo, fecha, periodoLargo, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, apellido, nombreCorto } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -414,6 +414,105 @@ function DerechosDeLaFicha({ db, p }) {
   );
 }
 
+// Capitación diferencial: períodos en los que el hermano paga la cápita de otra categoría (menor de 25, estudios superiores)
+function CapitacionDeLaFicha({ db, p }) {
+  const [nuevo, setNuevo] = useState(null);
+  const [anulando, setAnulando] = useState(null);
+  const [motivo, setMotivo] = useState('');
+  const [msj, setMsj] = useState('');
+  const [error, setError] = useState('');
+  if (!db.tieneCategorias || (db.rol !== 'tesorero' && db.rol !== 'revisor') || p.condicion === 'exenta') return null;
+  const periodos = (db.capitacionEspecial || []).filter((c) => c.personaId === p.id).sort((a, b) => b.desde.localeCompare(a.desde));
+  const hoyCat = categoriaDe(db, p.id, db.hoy);
+  const puede = db.rol === 'tesorero';
+  const tieneValor = (cat) => cat === 'normal' || (db.valoresCategoria?.[cat] || []).some(([d]) => d <= db.hoy.slice(0, 7));
+  const guardar = async (ev) => {
+    ev.preventDefault();
+    if (!nuevo.desde) return setError('Indicá desde qué mes.');
+    if (nuevo.hasta && nuevo.hasta < nuevo.desde) return setError('El «hasta» no puede ser anterior al «desde».');
+    try {
+      await hacer('registrarCategoria', { personaId: p.id, categoria: nuevo.categoria, desde: nuevo.desde,
+        hasta: nuevo.hasta || null, nota: nuevo.nota });
+      setError(''); setNuevo(null);
+      setMsj(`Desde ${periodoLargo(nuevo.desde)} paga la cápita de ${CATEGORIAS[nuevo.categoria].toLowerCase()}.`);
+    } catch (err) { setError(err.message); }
+  };
+  const anular = async (c) => {
+    if (!motivo.trim()) return setError('Escribí el motivo.');
+    try {
+      await hacer('anularCategoria', c.id, motivo);
+      setAnulando(null); setError(''); setMsj('Período anulado: esos meses vuelven a la cápita normal.');
+    } catch (err) { setError(err.message); }
+  };
+  return (
+    <div className="mini">
+      <h3>Capitación</h3>
+      <p className="fila-sub">Hoy paga: <strong>{CATEGORIAS[hoyCat]}</strong> · {pesos(valorCapita(db, db.hoy, hoyCat) || 0)} por cápita</p>
+      {periodos.length > 0 && (
+        <ul className="pagos-ficha">
+          {periodos.map((c) => (
+            <li key={c.id}>
+              <p className="fila-titulo">{CATEGORIAS[c.categoria]}</p>
+              <p className="fila-sub">Desde {periodoLargo(c.desde)}{c.hasta ? ` hasta ${periodoLargo(c.hasta)} inclusive` : ', sin fecha de fin'}
+                {c.nota ? ` · ${c.nota}` : ''}</p>
+              {puede && anulando !== c.id && (
+                <button type="button" className="enlace anular-enlace" onClick={() => { setAnulando(c.id); setMotivo(''); setMsj(''); }}>
+                  Anular</button>
+              )}
+              {anulando === c.id && (
+                <div className="anular">
+                  <input aria-label="Motivo" placeholder="Motivo (obligatorio)" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} />
+                  <div className="acciones">
+                    <button type="button" className="btn peligro" onClick={() => anular(c)}>Anular período</button>
+                    <button type="button" className="btn secundario" onClick={() => setAnulando(null)}>Cancelar</button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {puede && !nuevo && (
+        <button type="button" className="btn secundario"
+          onClick={() => { setNuevo({ categoria: 'menor_25', desde: db.hoy.slice(0, 7), hasta: '', nota: '' }); setMsj(''); setError(''); }}>
+          Capitación diferencial</button>
+      )}
+      {puede && nuevo && (
+        <form className="prestamo-nuevo" onSubmit={guardar}>
+          <select aria-label="Categoría" value={nuevo.categoria} onChange={(ev) => setNuevo({ ...nuevo, categoria: ev.target.value })}>
+            <option value="menor_25">Menor de 25 años</option>
+            <option value="estudios_superiores">Estudios superiores</option>
+          </select>
+          <div className="en-linea">
+            <div>
+              <label className="et" htmlFor={`cap-desde-${p.id}`}>Desde</label>
+              <input id={`cap-desde-${p.id}`} type="month" value={nuevo.desde} onChange={(ev) => setNuevo({ ...nuevo, desde: ev.target.value })} />
+            </div>
+            <div>
+              <label className="et" htmlFor={`cap-hasta-${p.id}`}>Hasta (opcional)</label>
+              <input id={`cap-hasta-${p.id}`} type="month" value={nuevo.hasta} onChange={(ev) => setNuevo({ ...nuevo, hasta: ev.target.value })} />
+            </div>
+          </div>
+          <p className="fila-sub">
+            {tieneValor(nuevo.categoria)
+              ? `Paga ${pesos(valorCapita(db, db.hoy, nuevo.categoria))} por cápita. `
+              : 'Todavía no cargaste el valor de esta categoría (Tesoro → Valor de la cápita): mientras tanto se cobra la normal. '}
+            La deuda se sigue contando en cápitas; las de esos meses se cobran al valor de su categoría y, después del «hasta»,
+            vuelve a la cápita normal.</p>
+          <input aria-label="Nota" placeholder="Nota (opcional): por ejemplo, cumple 25 en marzo de 2028" value={nuevo.nota}
+            onChange={(ev) => setNuevo({ ...nuevo, nota: ev.target.value })} />
+          <div className="acciones">
+            <button className="btn" type="submit">Guardar</button>
+            <button type="button" className="btn secundario" onClick={() => setNuevo(null)}>Cancelar</button>
+          </div>
+        </form>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {msj && <p className="ok" role="status">{msj}</p>}
+    </div>
+  );
+}
+
 // Préstamos (se devuelven en cuotas mensuales) y ayudas (no se devuelven). Solo los ven tesorero y revisor.
 function PrestamosDeLaFicha({ db, p }) {
   const [a, m] = db.hoy.split('-').map(Number);
@@ -721,6 +820,7 @@ export function Ficha({ personaId, onCerrar }) {
           <button className="btn" type="submit">Registrar</button>
         </div>
       </form>
+      <CapitacionDeLaFicha db={db} p={p} />
       <DerechosDeLaFicha db={db} p={p} />
       <PagosDeLaFicha db={db} p={p} />
       <PrestamosDeLaFicha db={db} p={p} />
@@ -799,24 +899,34 @@ function ValorCapita() {
   const proximo = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`;
   const [periodo, setPeriodo] = useState(proximo);
   const [monto, setMonto] = useState('');
+  const [categoria, setCategoria] = useState('normal');
   const [error, setError] = useState('');
   const [aviso, mostrar] = useAviso();
+  const lista = categoria === 'normal' ? db.valores : (db.valoresCategoria?.[categoria] || []);
   const guardar = async (ev) => {
     ev.preventDefault();
     const n = Math.round(Number(String(monto).replace(/\D/g, '')));
     if (!/^\d{4}-\d{2}$/.test(periodo) || periodo < db.hoy.slice(0, 7)) return setError('Elegí este mes o uno que venga.');
     if (!n) return setError('Indicá el valor nuevo de la cápita.');
     try {
-      await hacer('guardarValor', { periodo, monto: n });
+      await hacer('guardarValor', { periodo, monto: n, categoria });
       setError(''); setMonto('');
-      mostrar(`Guardado: desde ${periodoLargo(periodo)} la cápita vale ${pesos(n)}. Los hermanos reciben el aviso.`);
+      mostrar(`Guardado: desde ${periodoLargo(periodo)} la cápita${categoria === 'normal' ? '' : ` (${CATEGORIAS[categoria].toLowerCase()})`} vale ${pesos(n)}. Les llega el aviso a quienes la pagan.`);
     } catch (err) { setError(err.message); }
   };
   return (
     <form className="mini" onSubmit={guardar}>
       <h3>Valor de la cápita</h3>
+      {db.tieneCategorias && (
+        <select aria-label="Categoría" value={categoria} onChange={(ev) => setCategoria(ev.target.value)}>
+          {Object.entries(CATEGORIAS).map(([k, et]) => <option key={k} value={k}>{et}</option>)}
+        </select>
+      )}
+      {categoria !== 'normal' && !lista.length && (
+        <p className="fila-sub">Todavía no tiene valor propio: mientras tanto se cobra la cápita normal.</p>
+      )}
       <ul className="valores">
-        {[...db.valores].reverse().slice(0, 3).map(([d, v]) => (
+        {[...lista].reverse().slice(0, 3).map(([d, v]) => (
           <li key={d}><span>Desde {periodoLargo(d)}</span><strong>{pesos(v)}</strong></li>
         ))}
       </ul>
@@ -826,7 +936,7 @@ function ValorCapita() {
           <input aria-label="Valor nuevo" inputMode="numeric" value={monto} onChange={(ev) => setMonto(ev.target.value)} />
         </div>
       </div>
-      <p className="ayuda">Al guardar, todos los que pagan reciben el aviso del valor nuevo.</p>
+      <p className="ayuda">Al guardar, los que pagan esa cápita reciben el aviso del valor nuevo.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="btn" type="submit">Guardar valor nuevo</button>
       <Aviso texto={aviso} />

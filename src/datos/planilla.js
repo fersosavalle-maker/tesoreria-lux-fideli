@@ -1,7 +1,7 @@
 // Planilla .xlsx de la tesorería. Se arma en el navegador con lo mismo que el usuario ya ve en la app
 // (las reglas de la base deciden qué datos le llegan), así que no pasa por ningún servicio externo.
-import { estadoCuenta, mesesDelAnio, posicion, valorCapita } from './demo.js';
-import { GRADOS, MEDIOS, MESES_CORTOS, conceptoDePago } from './formato.js';
+import { categoriaDe, estadoCuenta, mesesDelAnio, posicion, valorCapita } from './demo.js';
+import { CATEGORIAS, GRADOS, MEDIOS, MESES_CORTOS, conceptoDePago } from './formato.js';
 
 const AZUL = 'FF1D3F8F';
 const PESOS = '"$"#,##0';
@@ -109,6 +109,7 @@ export function armarPlanilla(db, ExcelJS) {
       estado: `${ESTADO_PERSONA[p.estado] || p.estado}${p.condicion === 'exenta' ? ' (exento)' : ''}`,
       capitas: Math.round(e.capitasAdeudadas * 100) / 100, derechos: e.derechosPesos, deuda: e.deudaHoy,
       favor: e.saldoAFavor, revision: suma(e.enRevision.map((x) => x.monto)),
+      capitacion: CATEGORIAS[categoriaDe(db, p.id, db.hoy)],
     };
   });
   hoja(libro, 'Estado de cuenta', [
@@ -121,6 +122,7 @@ export function armarPlanilla(db, ExcelJS) {
     { titulo: 'Deuda al valor de hoy', clave: 'deuda', ancho: 13, formato: PESOS },
     { titulo: 'Saldo a favor', clave: 'favor', ancho: 12, formato: PESOS },
     { titulo: 'Pagos en revisión', clave: 'revision', ancho: 12, formato: PESOS },
+    { titulo: 'Capitación', clave: 'capitacion', ancho: 18 },
   ], filasEC, { nombre: 'Total', capitas: total('E', filasEC.length, suma(filasEC.map((x) => x.capitas))),
     derechos: total('F', filasEC.length, suma(filasEC.map((x) => x.derechos))),
     deuda: total('G', filasEC.length, suma(filasEC.map((x) => x.deuda))),
@@ -215,10 +217,14 @@ export function armarPlanilla(db, ExcelJS) {
   }
 
   // ---------- Valores de la cápita ----------
+  const valores = [['normal', db.valores], ...Object.entries(db.valoresCategoria || {})]
+    .flatMap(([cat, lista]) => (lista || []).map(([d, monto]) => ({ cat, d, monto })))
+    .sort((a, b) => b.d.localeCompare(a.d) || a.cat.localeCompare(b.cat));
   hoja(libro, 'Valores de la cápita', [
     { titulo: 'Vigente desde', clave: 'desde', ancho: 14, formato: 'mm/yyyy' },
+    { titulo: 'Categoría', clave: 'categoria', ancho: 20 },
     { titulo: 'Valor', clave: 'monto', ancho: 13, formato: PESOS },
-  ], [...db.valores].sort((a, b) => b[0].localeCompare(a[0])).map(([d, monto]) => ({ desde: aFecha(`${d}-01`), monto })));
+  ], valores.map((v) => ({ desde: aFecha(`${v.d}-01`), categoria: CATEGORIAS[v.cat] || v.cat, monto: v.monto })));
 
   return libro;
 }

@@ -98,3 +98,6 @@ export function conceptoDePago(db, pago) {
   if (pago.monto - aplicado > 0) partes.push(`${pesos(pago.monto - aplicado)} a cuenta de cápitas futuras`);
   return unir(partes) || 'pago a cuenta';
 }
+
+// Categorías de capitación (la normal y las diferenciales de la Gran Logia)
+export const CATEGORIAS = { normal: 'Cápita normal', menor_25: 'Menor de 25 años', estudios_superiores: 'Estudios superiores' };

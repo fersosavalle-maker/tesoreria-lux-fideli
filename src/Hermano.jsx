@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { hacer, useBase } from './datos/almacen.js';
-import { cargoVigente, estadoCuenta, pendienteDeCargo, valorCapita } from './datos/demo.js';
-import { capitas, etiquetaCargo, fecha, pesos } from './datos/formato.js';
+import { cargoVigente, categoriaDe, estadoCuenta, pendienteDeCargo, valorCapita } from './datos/demo.js';
+import { CATEGORIAS, capitas, etiquetaCargo, fecha, pesos } from './datos/formato.js';
 import { Aviso, Dialogo, GrillaAnio, GRADOS, MEDIOS, Recibo } from './Comunes.jsx';
 
 const ir = (vista) => { location.hash = vista; };
@@ -22,7 +22,8 @@ function Copiable({ etiqueta, valor }) {
 
 export function ComoPagar({ db, compacto = false }) {
   const a = db.ajustes || {};
-  const vc = valorCapita(db);
+  const cat = categoriaDe(db, db.yo, db.hoy);
+  const vc = valorCapita(db, db.hoy, cat);
   return (
     <section className="como-pagar">
       <h2>Cómo pagar</h2>
@@ -40,7 +41,7 @@ export function ComoPagar({ db, compacto = false }) {
       {a.efectivo && <p><strong>En efectivo:</strong> {a.efectivo}</p>}
       {!compacto && (
         <p>Tu deuda se cuenta en cápitas, no en pesos. Si te atrasás, cada cápita se paga al valor que tenga el día en que
-          la pagues{vc ? ` (hoy, ${pesos(vc)})` : ''}.</p>
+          la pagues{vc ? ` (hoy, ${pesos(vc)}${cat !== 'normal' ? `, tu cápita de ${CATEGORIAS[cat].toLowerCase()}` : ''})` : ''}.</p>
       )}
       {a.nota && <p>{a.nota}</p>}
     </section>
@@ -202,7 +203,7 @@ export function Pagar() {
   const db = useBase();
   const yo = db.personas.find((p) => p.id === db.yo);
   const e = estadoCuenta(db, yo.id);
-  const [form, setForm] = useState({ monto: e.deudaHoy || valorCapita(db) || '', fecha: db.hoy, medio: 'transferencia',
+  const [form, setForm] = useState({ monto: e.deudaHoy || valorCapita(db, db.hoy, categoriaDe(db, yo.id, db.hoy)) || '', fecha: db.hoy, medio: 'transferencia',
     nroOperacion: '', tercero: false, titular: '' });
   const [archivo, setArchivo] = useState(null);
   const [error, setError] = useState('');

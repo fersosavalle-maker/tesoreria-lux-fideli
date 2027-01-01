@@ -10,13 +10,34 @@ const ARANCELES = [['Plancha de Pase y Quite', 94413], ['Pasaporte masónico', 8
   .map(([concepto, monto]) => ({ concepto, monto, vigenteDesde: '2026-08-01', vigenteHasta: '2026-10-31' }));
 const VALORES = [['2026-01', 33000], ['2026-02', 36000], ['2026-05', 38000], ['2026-08', 40000], ['2026-11', 45000]];
 
-// db.valores: [['2026-11', 45000], ...]; db.hoy: 'aaaa-mm-dd'. Sirve igual para la demo y para la base real.
-export function valorCapita(db, fechaIso = db.hoy) {
+const VALORES_CATEGORIA = { menor_25: [['2026-08', 24000], ['2026-11', 27000]],
+  estudios_superiores: [['2026-08', 18000], ['2026-11', 20000]] };
+
+// db.valores: [['2026-11', 45000], ...] (cápita normal); db.valoresCategoria: { menor_25: [...], ... }.
+// Si una categoría todavía no tiene valor, vale la normal. Igual que valor_capita_cat en la base.
+export function valorCapita(db, fechaIso = db.hoy, categoria = 'normal') {
   const p = fechaIso.slice(0, 7);
-  let v = null;
-  for (const [desde, monto] of db.valores) if (desde <= p) v = monto;
-  return v;
+  const buscar = (lista) => {
+    let v = null;
+    for (const [desde, monto] of lista || []) if (desde <= p) v = monto;
+    return v;
+  };
+  return (categoria !== 'normal' && buscar(db.valoresCategoria?.[categoria])) || buscar(db.valores);
 }
+
+// Categoría de un hermano en un mes: la del período de capitación diferencial vigente más reciente; si no, normal
+export function categoriaDe(db, personaId, periodo) {
+  if (!periodo) return 'normal';
+  const per = periodo.slice(0, 7);
+  const vigente = (db.capitacionEspecial || [])
+    .filter((c) => c.personaId === personaId && c.desde <= per && (!c.hasta || c.hasta >= per))
+    .sort((a, b) => b.desde.localeCompare(a.desde))[0];
+  return vigente?.categoria || 'normal';
+}
+
+// Lo que vale hoy (o en una fecha) una cápita de ese cargo: congelada, o la de su categoría
+export const valorDeCargo = (db, cargo, fechaIso = db.hoy) =>
+  cargo.valorCongelado || valorCapita(db, fechaIso, categoriaDe(db, cargo.personaId, cargo.periodo));
 
 let secuencia = 0;
 const nuevoId = (pref) => `${pref}${++secuencia}`;
@@ -60,7 +81,7 @@ export function imputar(db, personaId, fechaIso) {
         || (a.periodo || a.creado).localeCompare(b.periodo || b.creado));
     for (const cargo of cargos) {
       if (resto <= 0) break;
-      const valor = cargo.valorCongelado || valorCapita(db, fechaIso);
+      const valor = valorDeCargo(db, cargo, fechaIso);
       const pendientePesos = Math.round(pendienteDeCargo(db, cargo) * valor);
       if (pendientePesos <= 0) continue;
       const monto = Math.min(resto, pendientePesos);
@@ -74,11 +95,15 @@ export function imputar(db, personaId, fechaIso) {
 export function estadoCuenta(db, personaId) {
   const cargos = db.cargos.filter((c) => c.personaId === personaId && cargoVigente(db, c));
   let capitasAdeudadas = 0;
+  let capitasPesos = 0;
   let congelados = 0;
   for (const c of cargos) {
     const p = pendienteDeCargo(db, c);
     if (c.valorCongelado) congelados += Math.round(p * c.valorCongelado);
-    else capitasAdeudadas += p;
+    else {
+      capitasAdeudadas += p;
+      capitasPesos += p * (valorDeCargo(db, c) || 0);
+    }
   }
   const saldoAFavor = db.pagos
     .filter((p) => p.personaId === personaId && p.estado === 'aprobado')
@@ -87,7 +112,7 @@ export function estadoCuenta(db, personaId) {
   return {
     capitasAdeudadas: Math.round(capitasAdeudadas * 100) / 100,
     derechosPesos: congelados,
-    deudaHoy: Math.round(capitasAdeudadas * (valorCapita(db) || 0)) + congelados,
+    deudaHoy: Math.round(capitasPesos) + congelados,
     saldoAFavor,
     enRevision,
   };
@@ -98,7 +123,7 @@ export function mesesDelAnio(db, personaId, anio = db.hoy.slice(0, 4)) {
   const persona = db.personas.find((p) => p.id === personaId);
   const ec = estadoCuenta(db, personaId);
   let enRevisionPesos = ec.enRevision.reduce((s, p) => s + p.monto, 0);
-  const vc = valorCapita(db) || 1;
+  const vc = valorCapita(db, db.hoy, categoriaDe(db, personaId, db.hoy)) || 1;
   let adelantadas = Math.floor(ec.saldoAFavor / vc);
   const hoy = db.hoy.slice(0, 7);
   return Array.from({ length: 12 }, (_, i) => {
@@ -107,8 +132,9 @@ export function mesesDelAnio(db, personaId, anio = db.hoy.slice(0, 4)) {
     if (cargo) {
       const p = pendienteDeCargo(db, cargo);
       if (p <= 1e-6) return { periodo, estado: 'pagada' };
-      if (enRevisionPesos >= p * vc - 1) {
-        enRevisionPesos -= p * vc;
+      const v = valorDeCargo(db, cargo) || vc;
+      if (enRevisionPesos >= p * v - 1) {
+        enRevisionPesos -= p * v;
         return { periodo, estado: 'revision' };
       }
       return { periodo, estado: 'debe' };
@@ -252,13 +278,37 @@ export function atenderSolicitud(db, id) {
   return s;
 }
 
-export function guardarValor(db, { periodo, monto }) {
-  db.valores = [...db.valores.filter(([d]) => d !== periodo), [periodo, Math.round(monto)]].sort((a, b) => a[0].localeCompare(b[0]));
+// Capitación diferencial: un período en el que el hermano paga la cápita de otra categoría (no se editan cargos)
+export function registrarCategoria(db, { personaId, categoria, desde, hasta = null, nota = '' }) {
+  if (!['menor_25', 'estudios_superiores'].includes(categoria)) throw new Error('Categoría no válida');
+  if (!/^\d{4}-\d{2}$/.test(desde || '')) throw new Error('Indicá desde qué mes');
+  if (hasta && hasta < desde) throw new Error('El «hasta» no puede ser anterior al «desde»');
+  const c = { id: nuevoId('ce'), personaId, categoria, desde, hasta: hasta || null, nota: nota.trim() };
+  db.capitacionEspecial = [...(db.capitacionEspecial || []), c];
+  imputar(db, personaId, db.hoy);
+  return c;
+}
+
+export function anularCategoria(db, id, motivo) {
+  if (!motivo?.trim()) throw new Error('Anular requiere un motivo');
+  const c = (db.capitacionEspecial || []).find((x) => x.id === id);
+  if (!c) throw new Error('Ese período ya estaba anulado');
+  db.capitacionEspecial = db.capitacionEspecial.filter((x) => x.id !== id);
+  imputar(db, c.personaId, db.hoy);
+}
+
+export function guardarValor(db, { periodo, monto, categoria = 'normal' }) {
+  const poner = (lista) => [...(lista || []).filter(([d]) => d !== periodo), [periodo, Math.round(monto)]]
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  if (categoria === 'normal') db.valores = poner(db.valores);
+  else db.valoresCategoria = { ...db.valoresCategoria, [categoria]: poner(db.valoresCategoria?.[categoria]) };
   const [a, m] = periodo.split('-');
   const mes = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][Number(m) - 1];
+  const de = { menor_25: ' de menores de 25 años', estudios_superiores: ' por estudios superiores' }[categoria] || '';
   for (const p of db.personas) {
-    if (p.estado === 'activo' && p.condicion !== 'exenta') {
-      avisar(db, p.id, 'valor_nuevo', 'Nuevo valor de la cápita', `Desde ${mes} de ${a} la cápita pasa a $${Math.round(monto).toLocaleString('es-AR')}.`);
+    if (p.estado === 'activo' && p.condicion !== 'exenta' && categoriaDe(db, p.id, periodo) === categoria) {
+      avisar(db, p.id, 'valor_nuevo', categoria === 'normal' ? 'Nuevo valor de la cápita' : 'Nuevo valor de tu cápita',
+        `Desde ${mes} de ${a} la cápita${de} pasa a $${Math.round(monto).toLocaleString('es-AR')}.`);
     }
   }
 }
@@ -399,6 +449,7 @@ export function crearDemo() {
     ultimoRecibo: 0, apertura: { fecha: '2026-01-01', enPoder: 0, saldoGT: 2300000 }, yo: null,
     valores: VALORES, hoy: HOY, rol: 'tesorero', esAdmin: true, userId: 'demo-tesorero', roles: [], avisos: [], solicitudes: [],
     aranceles: ARANCELES, tieneDerechos: true, tienePrestamos: true, tieneIngresos: true,
+    valoresCategoria: VALORES_CATEGORIA, capitacionEspecial: [], tieneCategorias: true,
     ajustes: { diaDesde: 1, diaHasta: 5, billetera: 'Billetera virtual', titular: 'Tesorero de ejemplo',
       alias: 'lux.fideli.demo', cvu: '0000003100099999999999',
       efectivo: 'En tenida, directamente al tesorero. El recibo te aparece igual en la app.', nota: '',
@@ -465,6 +516,10 @@ export function crearDemo() {
   }
   registrarGasto(db, { concepto: 'Ágape de fin de año', monto: 35000, fecha: '2026-11-24' });
   registrarIngreso(db, { concepto: 'Donativo para el ágape de fin de año', monto: 20000, fecha: '2026-11-20', deParte: 'Un visitante' });
+  // un hermano menor de 25 años: desde diciembre paga la cápita de su categoría
+  const juarez = db.personas.find((p) => p.apellido === 'JUÁREZ');
+  db.capitacionEspecial.push({ id: nuevoId('ce'), personaId: juarez.id, categoria: 'menor_25', desde: '2026-12', hasta: '2028-03',
+    nota: 'Menor de 25 años' });
   // un préstamo de ejemplo en 6 cuotas, con dos devueltas
   const gimenez = db.personas.find((p) => p.apellido === 'GIMÉNEZ');
   const pr = registrarPrestamo(db, { personaId: gimenez.id, tipo: 'prestamo', monto: 300000, fecha: '2026-09-10',

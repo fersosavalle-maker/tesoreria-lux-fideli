@@ -8,6 +8,9 @@ export const cliente = createClient(CONFIG.url, CONFIG.clave, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
 });
 
+// La base ya tiene capitación diferencial (archivo 19): se sabe al cargar los datos
+let tieneCategorias = false;
+
 // Mensajes de la base y de Supabase en castellano
 export function traducir(error) {
   const m = error?.message || String(error);
@@ -56,6 +59,10 @@ export async function cargar() {
   const tienePrestamos = !prueba.error;
   const prestamos = await cliente.from('prestamos').select('*').then((r) => (r.error ? [] : r.data));
   const devoluciones = await cliente.from('devoluciones').select('*').then((r) => (r.error ? [] : r.data));
+  // Capitación diferencial (menores de 25, estudios superiores): sin la tabla, falta el archivo 19
+  const cap = await cliente.from('capitacion_especial').select('*');
+  const capitacion = cap.error ? [] : cap.data;
+  tieneCategorias = !cap.error;
   // Otros ingresos (y la corrección de asientos): sin la tabla, falta el archivo 17
   const ing = await cliente.from('ingresos').select('*');
   const ingresos = ing.error ? [] : ing.data;
@@ -66,7 +73,7 @@ export async function cargar() {
     .select('id, persona_id, tipo, nota, creado_en, estado, atendida_en, mail_estado')
     .order('creado_en', { ascending: false }).limit(300).then((r) => (r.error ? [] : r.data));
   const db = armarBase({ personas, roles, valores, cargos, pagos, imputaciones, recibos, movimientos, gastos, apertura, ajustes,
-    avisos, solicitudes, aranceles, prestamos, devoluciones, tienePrestamos, ingresos, tieneIngresos },
+    avisos, solicitudes, aranceles, prestamos, devoluciones, tienePrestamos, ingresos, tieneIngresos, capitacion, tieneCategorias },
     session.user.id, hoyArgentina());
   db.email = session.user.email;
   return db;
@@ -151,6 +158,13 @@ export const acciones = {
   async registrarDevolucion({ prestamoId, monto, fecha, medio }) {
     return unaFila(cliente.from('devoluciones').insert({ prestamo_id: prestamoId, monto, fecha, medio }).select('id'));
   },
+  async registrarCategoria({ personaId, categoria, desde, hasta = null, nota = '' }) {
+    return unaFila(cliente.from('capitacion_especial').insert({ persona_id: personaId, categoria, desde: `${desde}-01`,
+      hasta: hasta ? `${hasta}-01` : null, nota: nota?.trim() || null }).select('id'));
+  },
+  async anularCategoria(id, motivo) {
+    return unaFila(cliente.from('capitacion_especial').update({ anulado: true, motivo_anulacion: motivo.trim() }).eq('id', id).select('id'));
+  },
   async anularPago(id, motivo) {
     return unaFila(cliente.from('pagos').update({ estado: 'anulado', motivo: motivo.trim() }).eq('id', id).select('id'));
   },
@@ -160,7 +174,11 @@ export const acciones = {
   async atenderSolicitud(id) {
     return unaFila(cliente.from('solicitudes').update({ estado: 'atendida' }).eq('id', id).select('id'));
   },
-  async guardarValor({ periodo, monto }) {
+  async guardarValor({ periodo, monto, categoria = 'normal' }) {
+    if (tieneCategorias) {
+      return unaFila(cliente.from('valores_capita').upsert({ vigente_desde: `${periodo}-01`, monto, categoria },
+        { onConflict: 'vigente_desde,categoria' }).select('vigente_desde'));
+    }
     return unaFila(cliente.from('valores_capita').upsert({ vigente_desde: `${periodo}-01`, monto }, { onConflict: 'vigente_desde' })
       .select('vigente_desde'));
   },

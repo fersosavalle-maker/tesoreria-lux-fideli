@@ -339,10 +339,11 @@ test('avisos: pago aprobado o rechazado, solo para su dueño; el traspaso no avi
 test('avisos del calendario y del valor nuevo, sin repetirse', async () => {
   const db = await nuevaBase();
   await db.query(`update public.ajustes set dia_hasta = 5`);
-  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, monto) values ('2027-01-01', 50000)`);
+  // un valor futuro (la prueba no depende del día en que se corre)
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, monto) values ('2099-01-01', 50000)`);
   const valor = (await db.query(`select texto from public.avisos where tipo = 'valor_nuevo'`)).rows;
   assert.equal(valor.length, 4); // los cuatro que pagan
-  assert.equal(valor[0].texto, 'Desde enero de 2027 la cápita pasa a $50.000.');
+  assert.equal(valor[0].texto, 'Desde enero de 2099 la cápita pasa a $50.000.');
   assert.equal((await db.query(`select public.avisos_del_dia('2026-12-01') as n`)).rows[0].n, 4);
   assert.equal((await db.query(`select public.avisos_del_dia('2026-12-01') as n`)).rows[0].n, 0); // no se repite
   assert.match((await db.query(`select texto from public.avisos where tipo = 'capita_mes' limit 1`)).rows[0].texto,
@@ -512,7 +513,7 @@ test('exentos: no reciben avisos ni en la app ni por mail', async () => {
   await resolver(db, U.tes, pago, 'aprobado');
   await db.query(`select public.avisos_del_dia('2026-12-01')`);
   await db.query(`select public.avisos_del_dia('2026-12-06')`);
-  await db.query(`insert into public.valores_capita (vigente_desde, monto) values ('2027-01-01', 50000)`);
+  await db.query(`insert into public.valores_capita (vigente_desde, monto) values ('2099-01-01', 50000)`);
   assert.equal((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.a])).rows[0].n, 0);
   assert.ok((await db.query(`select count(*)::int n from public.avisos where persona_id = $1`, [P.b])).rows[0].n > 0);
   // el de prueba del sistema sí entra
@@ -636,4 +637,47 @@ test('corregir un asiento: se anula con motivo y se carga el correcto, todo junt
   // de gasto a otro ingreso
   await como(db, U.tes, `select public.corregir_asiento('gastos', $1, 'Era un donativo', 'ingreso', '2026-12-05', 'Donativo', 5000, 'efectivo', 'Visitante')`, [g]);
   assert.equal((await db.query(`select de_parte from public.ingresos`)).rows[0].de_parte, 'Visitante');
+});
+
+test('capitación diferencial: la cápita de un menor de 25 vale la de su categoría, sin editar cargos', async () => {
+  const db = await nuevaBase(); // B debe octubre y noviembre de 2026
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, categoria, monto) values ('2026-08-01', 'menor_25', 27000), ('2026-08-01', 'estudios_superiores', 20000)`);
+  const e = async () => (await estado(db, U.tes, P.b));
+  assert.equal(Number((await e()).deuda_hoy_pesos), 90000);
+  const id = (await como(db, U.tes, `insert into public.capitacion_especial (persona_id, categoria, desde, hasta, nota) values ($1, 'menor_25', '2026-11-01', '2028-03-01', 'Menor de 25 años') returning id`, [P.b])).rows[0].id;
+  assert.equal(Number((await e()).capitas_adeudadas), 2); // la deuda se sigue contando en cápitas
+  assert.equal(Number((await e()).deuda_hoy_pesos), 45000 + 27000); // octubre normal, noviembre de menor
+  // un pago de $72.000 (octubre a $45.000 + noviembre a $27.000) deja la cuenta al día
+  const pago = await informar(db, U.b, P.b, 72000);
+  await resolver(db, U.tes, pago, 'aprobado');
+  assert.equal(Number((await e()).capitas_adeudadas), 0);
+  assert.equal(Number((await e()).saldo_a_favor), 0);
+  // el hermano ve su período; otro hermano no
+  assert.equal((await como(db, U.b, 'select * from public.capitacion_especial')).rows.length, 1);
+  assert.equal((await como(db, U.a, 'select * from public.capitacion_especial')).rows.length, 0);
+  await assert.rejects(como(db, U.b, `insert into public.capitacion_especial (persona_id, categoria, desde) values ($1, 'estudios_superiores', '2026-11-01')`, [P.b]), /row-level security/);
+  // se corrige anulando, nada se borra
+  await assert.rejects(como(db, U.tes, `update public.capitacion_especial set categoria = 'estudios_superiores' where id = $1`, [id]), /no se edita/);
+  await assert.rejects(como(db, U.tes, `delete from public.capitacion_especial`), /permission denied/);
+  await como(db, U.tes, `update public.capitacion_especial set anulado = true, motivo_anulacion = 'Cargado por error' where id = $1`, [id]);
+  assert.equal((await db.query(`select public.categoria_de($1, '2026-11-01') c`, [P.b])).rows[0].c, 'normal');
+});
+
+test('capitación diferencial: avisos con el valor de cada uno y sin valor cargado vale la normal', async () => {
+  const db = await nuevaBase();
+  await db.query(`update public.ajustes set dia_hasta = 5`);
+  await como(db, U.tes, `insert into public.capitacion_especial (persona_id, categoria, desde) values ($1, 'estudios_superiores', '2026-12-01')`, [P.a]);
+  // sin valor propio de la categoría, vale la cápita normal
+  assert.equal(Number((await db.query(`select public.valor_capita_cat('2026-12-01', 'estudios_superiores') v`)).rows[0].v), 45000);
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, categoria, monto) values ('2099-01-01', 'estudios_superiores', 20000)`);
+  const valor = (await db.query(`select persona_id, titulo, texto from public.avisos where tipo = 'valor_nuevo'`)).rows;
+  assert.equal(valor.length, 1); // solo a quien tiene esa categoría en ese mes
+  assert.equal(valor[0].persona_id, P.a);
+  assert.equal(valor[0].texto, 'Desde enero de 2099 la cápita por estudios superiores pasa a $20.000.');
+  await como(db, U.tes, `insert into public.valores_capita (vigente_desde, categoria, monto) values ('2026-12-01', 'estudios_superiores', 20000)`);
+  await db.query(`select public.avisos_del_dia('2026-12-01')`);
+  const deA = (await db.query(`select texto from public.avisos where tipo = 'capita_mes' and persona_id = $1`, [P.a])).rows[0].texto;
+  const deB = (await db.query(`select texto from public.avisos where tipo = 'capita_mes' and persona_id = $1`, [P.b])).rows[0].texto;
+  assert.match(deA, /Ya corre la cápita de diciembre: \$20\.000\./);
+  assert.match(deB, /Ya corre la cápita de diciembre: \$45\.000\./);
 });

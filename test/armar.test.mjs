@@ -216,3 +216,37 @@ test('demo: otros ingresos y corrección de asientos', async () => {
   corregirAsiento(db, { tabla: 'gastos', id: g.id, motivo: 'Cargado por error' });
   assert.equal(posicion(db).enPoder, antes.enPoder + 15000);
 });
+
+test('demo: capitación diferencial, la cápita vale la de su categoría y el aviso va a quien la paga', async () => {
+  const { anularCategoria, categoriaDe, estadoCuenta, guardarValor, registrarCategoria, valorCapita } = await import('../src/datos/demo.js');
+  const db = crearDemo();
+  const navarro = db.personas.find((p) => p.apellido === 'NAVARRO'); // debe octubre y noviembre
+  assert.equal(estadoCuenta(db, navarro.id).deudaHoy, 90000);
+  assert.equal(valorCapita(db, db.hoy, 'menor_25'), 27000);
+  assert.equal(valorCapita(db, db.hoy, 'otra'), 45000);
+  const c = registrarCategoria(db, { personaId: navarro.id, categoria: 'menor_25', desde: '2026-11', hasta: '2028-03' });
+  assert.equal(categoriaDe(db, navarro.id, '2026-11'), 'menor_25');
+  assert.equal(categoriaDe(db, navarro.id, '2028-04'), 'normal');
+  assert.equal(estadoCuenta(db, navarro.id).capitasAdeudadas, 2);
+  assert.equal(estadoCuenta(db, navarro.id).deudaHoy, 45000 + 27000);
+  const antes = db.avisos.length;
+  guardarValor(db, { periodo: '2026-12', monto: 28000, categoria: 'menor_25' });
+  const nuevos = db.avisos.slice(antes);
+  assert.ok(nuevos.length >= 1 && nuevos.every((a) => categoriaDe(db, a.personaId, '2026-12') === 'menor_25'));
+  assert.match(nuevos.find((a) => a.personaId === navarro.id).texto, /la cápita de menores de 25 años pasa a \$28\.000/);
+  assert.throws(() => anularCategoria(db, c.id, ' '), /requiere un motivo/);
+  anularCategoria(db, c.id, 'Cargado por error');
+  assert.equal(estadoCuenta(db, navarro.id).deudaHoy, 90000);
+});
+
+test('armar: valores por categoría y períodos de capitación', () => {
+  const base = armarBase({ tieneCategorias: true,
+    valores: [{ vigente_desde: '2026-11-01', monto: '45000', categoria: 'normal' }, { vigente_desde: '2027-01-01', monto: '27000', categoria: 'menor_25' }],
+    capitacion: [{ id: 'c1', persona_id: 'p1', categoria: 'menor_25', desde: '2027-01-01', hasta: '2028-03-01', nota: null, anulado: false },
+      { id: 'c2', persona_id: 'p1', categoria: 'estudios_superiores', desde: '2027-01-01', hasta: null, anulado: true }] }, 'u1', '2027-01-01');
+  assert.deepEqual(base.valores, [['2026-11', 45000]]);
+  assert.deepEqual(base.valoresCategoria, { menor_25: [['2027-01', 27000]] });
+  assert.deepEqual(base.capitacionEspecial, [{ id: 'c1', personaId: 'p1', categoria: 'menor_25', desde: '2027-01', hasta: '2028-03', nota: '' }]);
+  // una base vieja, sin la columna categoria, sigue andando
+  assert.deepEqual(armarBase({ valores: [{ vigente_desde: '2026-11-01', monto: '45000' }] }, 'u1').valores, [['2026-11', 45000]]);
+});
